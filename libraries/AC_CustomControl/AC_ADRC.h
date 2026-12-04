@@ -27,6 +27,22 @@ public:
         bool valid;
     };
 
+    // Diagnostics for shadow operation.  observer_input is the normalized command
+    // actually selected for AP_Motors on this loop; candidate_output is diagnostic
+    // only and is never applied to the vehicle.
+    struct ShadowDebug {
+        float target_filtered;
+        float measurement_filtered;
+        float adrc_output;
+        float ff_output;
+        float raw_output;
+        float observer_input;
+        bool motor_limited;
+        bool antiwindup_active;
+        bool external_leak_active;
+        bool valid;
+    };
+
     // Run one ADRC rate-loop update.
     // target and measurement are angular rates in rad/s.
     // output_limit is the final absolute mixer-output limit for this axis.
@@ -43,6 +59,18 @@ public:
                     float external_leak_fraction,
                     float& output,
                     UpdateDebug* debug = nullptr);
+
+    // Shadow update: calculate a candidate ADRC command while updating the ESO with
+    // the command that was actually sent to AP_Motors by the currently selected controller.
+    // This function has no actuator-output side effects and does not apply ADRC output
+    // limits, blend ramps, or slew limits.
+    bool update_shadow(float target,
+                       float measurement,
+                       float observer_input,
+                       bool motor_limited,
+                       float external_leak_fraction,
+                       float& candidate_output,
+                       ShadowDebug* debug = nullptr);
 
     // Backward-compatible wrapper for older custom code. Prefer the bool-returning overload above.
     float update_all(float target, float measurement, bool motor_limited);
@@ -81,6 +109,19 @@ protected:
     float fal(float e, float alpha, float delta) const;
     float sign(float x) const;
     bool validate_params(float output_limit, float output_scale) const;
+    bool validate_shadow_params() const;
+    void reset_shadow_debug(ShadowDebug* debug) const;
+    void fill_shadow_debug(ShadowDebug* debug,
+                           float target_filtered,
+                           float measurement_filtered,
+                           float adrc_output,
+                           float ff_output,
+                           float raw_output,
+                           float observer_input,
+                           bool motor_limited,
+                           bool antiwindup_active,
+                           bool external_leak_active,
+                           bool valid) const;
     float apply_lpf(float input, float cutoff_hz, float& state, bool& initialised) const;
     float apply_notch(float input);
     void reset_runtime_state(float target, float measurement);

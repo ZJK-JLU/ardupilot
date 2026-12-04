@@ -30,6 +30,7 @@ public:
         _motors_ref(&motors),
         _motors_getter(get_motors_from_ref<MotorsT>),
         _last_applied_motor_out(NAN, NAN, NAN),
+        _current_applied_motor_out(NAN, NAN, NAN),
         _backend(nullptr)
     {
         AP_Param::setup_object_defaults(this, var_info);
@@ -54,6 +55,10 @@ public:
     // Last value that customcontrol actually wrote to AP_Motors on each axis.
     // Used to seed the native rate PID integrator for a smoother handover back to official control.
     const Vector3f& get_last_applied_motor_out() const { return _last_applied_motor_out; }
+
+    // Value written to AP_Motors during the current fast-loop update. NAN means the
+    // native controller owns that axis this cycle; intended for the shadow observer only.
+    const Vector3f& get_current_applied_motor_out() const { return _current_applied_motor_out; }
 
     // set the PID notch sample rates
     void set_notch_sample_rate(float sample_rate);
@@ -99,9 +104,11 @@ protected:
     AP_Enum<CustomControlType> _controller_type;
     AP_Int8 _custom_controller_mask;
 
-    // Updated in motor_set() with the actual normalized roll/pitch/yaw output sent by
-    // customcontrol. NAN means the axis has not recently been overridden.
+    // Updated in motor_set() with the last actual normalized output sent by customcontrol.
     Vector3f _last_applied_motor_out;
+
+    // Per-cycle copy used by the shadow observer; cleared before each fast-loop update.
+    Vector3f _current_applied_motor_out;
 
 private:
     AC_CustomControl_Backend *_backend;

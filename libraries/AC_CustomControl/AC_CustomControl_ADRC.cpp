@@ -33,8 +33,8 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
 
     // @Param: OPTIONS
     // @DisplayName: Custom rate-loop controller options
-    // @Description: Bit 2 allows controller update/output during spooling; output is scaled by CC3_SPOOL_SCL. Bit 4 enables high-rate ADRC diagnostic logging. Bits 0 and 1 are unused in the rate-loop-only backend because the native angle loop handles feed-forward and large thrust-vector yaw priority before the rate target is exposed.
-    // @Bitmask: 2:RunWhileSpooling,4:LogADRC
+    // @Description: Bit 2 allows active-controller update/output during spooling; output is scaled by CC3_SPOOL_SCL. Bit 4 enables active ADRC diagnostic logging. Bit 5 enables shadow ADRC diagnostic logging. Bits 0 and 1 are unused in this rate-loop-only backend.
+    // @Bitmask: 2:RunWhileSpooling,4:LogADRC,5:LogShadowADRC
     // @User: Advanced
     AP_GROUPINFO("OPTIONS", 4, AC_CustomControl_ADRC, _options, 0),
 
@@ -242,6 +242,156 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("SW_TIME", 12, AC_CustomControl_ADRC, _switch_blend_time, 0.5f),
 
+    // @Param: SHADOW
+    // @DisplayName: Enable independent shadow ADRC
+    // @Description: Runs a separate three-axis ADRC observer/controller for logging only. It never writes motor outputs or changes native PID state. Requires CC_TYPE=3 and a reboot after changing CC_TYPE.
+    // @Values: 0:Disabled,1:Enabled
+    // @User: Advanced
+    AP_GROUPINFO("SHADOW", 13, AC_CustomControl_ADRC, _shadow_enabled, 0),
+
+    // Independent shadow ADRC parameters. These are separate from RAT_RLL/PIT/YAW and
+    // can be tuned without changing the active custom ADRC parameter set.
+    // @Param: SHD_RLL_WC
+    // @DisplayName: Shadow rll control bandwidth (rad/s)
+    // @User: Advanced
+    // @Param: SHD_RLL_WO
+    // @DisplayName: Shadow rll ESO bandwidth (rad/s)
+    // @User: Advanced
+    // @Param: SHD_RLL_B0
+    // @DisplayName: Shadow rll control input gain
+    // @User: Advanced
+    // @Param: SHD_RLL_DELT
+    // @DisplayName: Shadow rll fal linear-zone length
+    // @User: Advanced
+    // @Param: SHD_RLL_ORDR
+    // @DisplayName: Shadow rll model order
+    // @User: Advanced
+    // @Param: SHD_RLL_LM
+    // @DisplayName: Shadow rll local output limit (not applied in shadow)
+    // @User: Advanced
+    // @Param: SHD_RLL_FF
+    // @DisplayName: Shadow rll rate feed-forward
+    // @User: Advanced
+    // @Param: SHD_RLL_DFF
+    // @DisplayName: Shadow rll target derivative feed-forward
+    // @User: Advanced
+    // @Param: SHD_RLL_FLTT
+    // @DisplayName: Shadow rll target low-pass frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_RLL_FLTG
+    // @DisplayName: Shadow rll gyro low-pass frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_RLL_NFRQ
+    // @DisplayName: Shadow rll gyro notch center frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_RLL_NBW
+    // @DisplayName: Shadow rll gyro notch bandwidth
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_RLL_SMAX
+    // @DisplayName: Shadow rll output slew parameter (not applied in shadow)
+    // @User: Advanced
+    // @Param: SHD_RLL_AWLK
+    // @DisplayName: Shadow rll ESO slow-state leak rate
+    // @User: Advanced
+    AP_SUBGROUPINFO(_shadow_rate_roll_adrc, "SHD_RLL_", 14, AC_CustomControl_ADRC, AC_ADRC),
+    // @Param: SHD_PIT_WC
+    // @DisplayName: Shadow pit control bandwidth (rad/s)
+    // @User: Advanced
+    // @Param: SHD_PIT_WO
+    // @DisplayName: Shadow pit ESO bandwidth (rad/s)
+    // @User: Advanced
+    // @Param: SHD_PIT_B0
+    // @DisplayName: Shadow pit control input gain
+    // @User: Advanced
+    // @Param: SHD_PIT_DELT
+    // @DisplayName: Shadow pit fal linear-zone length
+    // @User: Advanced
+    // @Param: SHD_PIT_ORDR
+    // @DisplayName: Shadow pit model order
+    // @User: Advanced
+    // @Param: SHD_PIT_LM
+    // @DisplayName: Shadow pit local output limit (not applied in shadow)
+    // @User: Advanced
+    // @Param: SHD_PIT_FF
+    // @DisplayName: Shadow pit rate feed-forward
+    // @User: Advanced
+    // @Param: SHD_PIT_DFF
+    // @DisplayName: Shadow pit target derivative feed-forward
+    // @User: Advanced
+    // @Param: SHD_PIT_FLTT
+    // @DisplayName: Shadow pit target low-pass frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_PIT_FLTG
+    // @DisplayName: Shadow pit gyro low-pass frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_PIT_NFRQ
+    // @DisplayName: Shadow pit gyro notch center frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_PIT_NBW
+    // @DisplayName: Shadow pit gyro notch bandwidth
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_PIT_SMAX
+    // @DisplayName: Shadow pit output slew parameter (not applied in shadow)
+    // @User: Advanced
+    // @Param: SHD_PIT_AWLK
+    // @DisplayName: Shadow pit ESO slow-state leak rate
+    // @User: Advanced
+    AP_SUBGROUPINFO(_shadow_rate_pitch_adrc, "SHD_PIT_", 15, AC_CustomControl_ADRC, AC_ADRC),
+    // @Param: SHD_YAW_WC
+    // @DisplayName: Shadow yaw control bandwidth (rad/s)
+    // @User: Advanced
+    // @Param: SHD_YAW_WO
+    // @DisplayName: Shadow yaw ESO bandwidth (rad/s)
+    // @User: Advanced
+    // @Param: SHD_YAW_B0
+    // @DisplayName: Shadow yaw control input gain
+    // @User: Advanced
+    // @Param: SHD_YAW_DELT
+    // @DisplayName: Shadow yaw fal linear-zone length
+    // @User: Advanced
+    // @Param: SHD_YAW_ORDR
+    // @DisplayName: Shadow yaw model order
+    // @User: Advanced
+    // @Param: SHD_YAW_LM
+    // @DisplayName: Shadow yaw local output limit (not applied in shadow)
+    // @User: Advanced
+    // @Param: SHD_YAW_FF
+    // @DisplayName: Shadow yaw rate feed-forward
+    // @User: Advanced
+    // @Param: SHD_YAW_DFF
+    // @DisplayName: Shadow yaw target derivative feed-forward
+    // @User: Advanced
+    // @Param: SHD_YAW_FLTT
+    // @DisplayName: Shadow yaw target low-pass frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_YAW_FLTG
+    // @DisplayName: Shadow yaw gyro low-pass frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_YAW_NFRQ
+    // @DisplayName: Shadow yaw gyro notch center frequency
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_YAW_NBW
+    // @DisplayName: Shadow yaw gyro notch bandwidth
+    // @Units: Hz
+    // @User: Advanced
+    // @Param: SHD_YAW_SMAX
+    // @DisplayName: Shadow yaw output slew parameter (not applied in shadow)
+    // @User: Advanced
+    // @Param: SHD_YAW_AWLK
+    // @DisplayName: Shadow yaw ESO slow-state leak rate
+    // @User: Advanced
+    AP_SUBGROUPINFO(_shadow_rate_yaw_adrc, "SHD_YAW_", 16, AC_CustomControl_ADRC, AC_ADRC),
     AP_GROUPEND
 };
 
@@ -251,21 +401,33 @@ AC_CustomControl_ADRC::AC_CustomControl_ADRC(AC_CustomControl& frontend, AP_AHRS
     _rate_roll_adrc(100.0f, dt),
     _rate_pitch_adrc(100.0f, dt),
     _rate_yaw_adrc(10.0f, dt),
+    _shadow_rate_roll_adrc(100.0f, dt),
+    _shadow_rate_pitch_adrc(100.0f, dt),
+    _shadow_rate_yaw_adrc(10.0f, dt),
     _last_raw_out(NAN, NAN, NAN),
     _last_limited_out(NAN, NAN, NAN),
     _roll_debug{},
     _pitch_debug{},
     _yaw_debug{},
+    _shadow_roll_debug{},
+    _shadow_pitch_debug{},
+    _shadow_yaw_debug{},
     _custom_blend(0.0f),
     _desired_enabled(false),
     _spool_inhibit_reset_done(false),
-    _controller_has_run(false)
+    _controller_has_run(false),
+    _shadow_was_enabled(false),
+    _shadow_spool_inhibit_reset_done(false)
 {
     AP_Param::setup_object_defaults(this, var_info);
     _rate_roll_adrc.set_b0_default(100.0f);
     _rate_pitch_adrc.set_b0_default(100.0f);
     _rate_yaw_adrc.set_b0_default(10.0f);
+    _shadow_rate_roll_adrc.set_b0_default(100.0f);
+    _shadow_rate_pitch_adrc.set_b0_default(100.0f);
+    _shadow_rate_yaw_adrc.set_b0_default(10.0f);
     reset_controller_state();
+    reset_shadow_controller_state();
 }
 
 // update controller
@@ -307,6 +469,137 @@ Vector3f AC_CustomControl_ADRC::update(void)
     const Vector3f motor_out = finalize_output(input, output);
     log_adrc(input, output);
     return motor_out;
+}
+
+// Run the independent shadow observer after the active path (if any) has written
+// its output. The shadow controller always evaluates all three axes, regardless of
+// CC_AXIS_MASK, and its candidate output is used only for diagnostics.
+void AC_CustomControl_ADRC::update_shadow(void)
+{
+    if (!shadow_enabled()) {
+        if (_shadow_was_enabled) {
+            reset_shadow_controller_state();
+        }
+        _shadow_was_enabled = false;
+        _shadow_spool_inhibit_reset_done = false;
+        return;
+    }
+
+    if (!_shadow_was_enabled) {
+        reset_shadow_controller_state();
+        _shadow_was_enabled = true;
+        _shadow_spool_inhibit_reset_done = false;
+    }
+
+    ControllerInput input;
+    if (!build_controller_input(input)) {
+        if (!_shadow_spool_inhibit_reset_done) {
+            reset_shadow_controller_state();
+        }
+        _shadow_spool_inhibit_reset_done = true;
+        return;
+    }
+
+    // Do not build observer state while the heli rotor is shut down, idling, spooling,
+    // or below the Heli run-up authority threshold. This is observer initialization
+    // hygiene, not an actuator-output restriction: the shadow path has no output path.
+    if (is_shadow_state_inhibited(input)) {
+        if (!_shadow_spool_inhibit_reset_done) {
+            reset_shadow_controller_state();
+        }
+        _shadow_spool_inhibit_reset_done = true;
+        return;
+    }
+
+    if (_shadow_spool_inhibit_reset_done) {
+        reset_shadow_controller_state();
+        _shadow_spool_inhibit_reset_done = false;
+    }
+
+    _shadow_rate_roll_adrc.set_dt(input.dt_s);
+    _shadow_rate_pitch_adrc.set_dt(input.dt_s);
+    _shadow_rate_yaw_adrc.set_dt(input.dt_s);
+
+    // AC_CustomControl::update() clears this current-cycle vector before the active
+    // path and motor_set() fills only axes actually overridden in this cycle. The
+    // persistent last-applied vector remains untouched for the existing handover logic.
+    const Vector3f custom_applied = _frontend.get_current_applied_motor_out();
+    Vector3f actual_input = input.native_output_rpy;
+    Vector3f custom_input_mask(0.0f, 0.0f, 0.0f);
+
+    if (isfinite(custom_applied.x)) {
+        actual_input.x = custom_applied.x;
+        custom_input_mask.x = 1.0f;
+    }
+    if (isfinite(custom_applied.y)) {
+        actual_input.y = custom_applied.y;
+        custom_input_mask.y = 1.0f;
+    }
+    if (isfinite(custom_applied.z)) {
+        actual_input.z = custom_applied.z;
+        custom_input_mask.z = 1.0f;
+    }
+
+    Vector3f candidate_output(NAN, NAN, NAN);
+
+    if (isfinite(actual_input.x)) {
+        if (!_shadow_rate_roll_adrc.update_shadow(input.rate_target_body_radps.x,
+                                                  input.gyro_latest_radps.x,
+                                                  actual_input.x,
+                                                  input.motor_roll_limited,
+                                                  input.leaky_i_leak_rate,
+                                                  candidate_output.x,
+                                                  &_shadow_roll_debug)) {
+            _shadow_rate_roll_adrc.reset_eso(input.gyro_latest_radps.x);
+            _shadow_rate_roll_adrc.reset_filter();
+        }
+    } else {
+        _shadow_rate_roll_adrc.reset_eso(input.gyro_latest_radps.x);
+        _shadow_rate_roll_adrc.reset_filter();
+        _shadow_roll_debug = {};
+    }
+
+    if (isfinite(actual_input.y)) {
+        if (!_shadow_rate_pitch_adrc.update_shadow(input.rate_target_body_radps.y,
+                                                   input.gyro_latest_radps.y,
+                                                   actual_input.y,
+                                                   input.motor_pitch_limited,
+                                                   input.leaky_i_leak_rate,
+                                                   candidate_output.y,
+                                                   &_shadow_pitch_debug)) {
+            _shadow_rate_pitch_adrc.reset_eso(input.gyro_latest_radps.y);
+            _shadow_rate_pitch_adrc.reset_filter();
+        }
+    } else {
+        _shadow_rate_pitch_adrc.reset_eso(input.gyro_latest_radps.y);
+        _shadow_rate_pitch_adrc.reset_filter();
+        _shadow_pitch_debug = {};
+    }
+
+    if (isfinite(actual_input.z)) {
+        if (!_shadow_rate_yaw_adrc.update_shadow(input.rate_target_body_radps.z,
+                                                 input.gyro_latest_radps.z,
+                                                 actual_input.z,
+                                                 input.motor_yaw_limited,
+                                                 input.leaky_i_leak_rate,
+                                                 candidate_output.z,
+                                                 &_shadow_yaw_debug)) {
+            _shadow_rate_yaw_adrc.reset_eso(input.gyro_latest_radps.z);
+            _shadow_rate_yaw_adrc.reset_filter();
+        }
+    } else {
+        _shadow_rate_yaw_adrc.reset_eso(input.gyro_latest_radps.z);
+        _shadow_rate_yaw_adrc.reset_filter();
+        _shadow_yaw_debug = {};
+    }
+
+    // Mirror the configured heli piro compensation on the shadow ESO states only.
+    // It does not alter the native PID or the active ADRC instance.
+    if (piro_comp_enabled() && _shadow_roll_debug.valid && _shadow_pitch_debug.valid) {
+        _shadow_rate_roll_adrc.rotate_slow_states_xy(_shadow_rate_pitch_adrc, input.piro_cos, input.piro_sin);
+    }
+
+    log_shadow_adrc(input, actual_input, candidate_output, custom_input_mask);
 }
 
 bool AC_CustomControl_ADRC::build_controller_input(ControllerInput& input)
@@ -578,6 +871,9 @@ void AC_CustomControl_ADRC::set_notch_sample_rate(float sample_rate)
     _rate_roll_adrc.set_notch_sample_rate(sample_rate);
     _rate_pitch_adrc.set_notch_sample_rate(sample_rate);
     _rate_yaw_adrc.set_notch_sample_rate(sample_rate);
+    _shadow_rate_roll_adrc.set_notch_sample_rate(sample_rate);
+    _shadow_rate_pitch_adrc.set_notch_sample_rate(sample_rate);
+    _shadow_rate_yaw_adrc.set_notch_sample_rate(sample_rate);
 }
 
 void AC_CustomControl_ADRC::reset_controller_state()
@@ -685,6 +981,126 @@ void AC_CustomControl_ADRC::log_adrc(const ControllerInput& input, const Control
                        _yaw_debug.ff_output);
 
     (void)output;
+}
+
+void AC_CustomControl_ADRC::log_shadow_adrc(const ControllerInput& input,
+                                               const Vector3f& actual_input,
+                                               const Vector3f& candidate_output,
+                                               const Vector3f& custom_input_mask) const
+{
+    if (!option_enabled(OPTION_LOG_SHADOW_ADRC) ||
+        !(_shadow_roll_debug.valid || _shadow_pitch_debug.valid || _shadow_yaw_debug.valid)) {
+        return;
+    }
+
+    uint32_t flags = 0;
+    flags |= input.motor_roll_limited ? (1U << 0) : 0U;
+    flags |= input.motor_pitch_limited ? (1U << 1) : 0U;
+    flags |= input.motor_yaw_limited ? (1U << 2) : 0U;
+    flags |= _shadow_roll_debug.valid ? (1U << 3) : 0U;
+    flags |= _shadow_pitch_debug.valid ? (1U << 4) : 0U;
+    flags |= _shadow_yaw_debug.valid ? (1U << 5) : 0U;
+    flags |= _shadow_roll_debug.antiwindup_active ? (1U << 6) : 0U;
+    flags |= _shadow_pitch_debug.antiwindup_active ? (1U << 7) : 0U;
+    flags |= _shadow_yaw_debug.antiwindup_active ? (1U << 8) : 0U;
+    flags |= _shadow_roll_debug.external_leak_active ? (1U << 9) : 0U;
+    flags |= _shadow_pitch_debug.external_leak_active ? (1U << 10) : 0U;
+    flags |= _shadow_yaw_debug.external_leak_active ? (1U << 11) : 0U;
+    flags |= (custom_input_mask.x > 0.5f) ? (1U << 12) : 0U;
+    flags |= (custom_input_mask.y > 0.5f) ? (1U << 13) : 0U;
+    flags |= (custom_input_mask.z > 0.5f) ? (1U << 14) : 0U;
+    flags |= piro_comp_enabled() ? (1U << 15) : 0U;
+
+    const uint64_t time_us = AP_HAL::micros64();
+
+    // Dynamic AP_Logger formats support up to 16 fields and 63 label characters.
+    // Split the original oversized CCSR/CCSS records into four synchronized messages.
+    // All four records share one timestamp so their samples can be joined offline.
+    // CCSR: target rates, measured rates, official Heli PID output and the actual
+    // normalized controller command used by the independent shadow ESO.
+    AP::logger().Write("CCSR", "TimeUS,TR,TP,TY,GR,GP,GY,NR,NP,NY,UR,UP,UY,Flg",
+                       "QffffffffffffI",
+                       time_us,
+                       input.rate_target_body_radps.x,
+                       input.rate_target_body_radps.y,
+                       input.rate_target_body_radps.z,
+                       input.gyro_latest_radps.x,
+                       input.gyro_latest_radps.y,
+                       input.gyro_latest_radps.z,
+                       input.native_output_rpy.x,
+                       input.native_output_rpy.y,
+                       input.native_output_rpy.z,
+                       actual_input.x,
+                       actual_input.y,
+                       actual_input.z,
+                       flags);
+
+    // CCSC: unconstrained shadow ADRC candidate outputs (diagnostics only).
+    // These values are never applied to the motors by the shadow path.
+    AP::logger().Write("CCSC", "TimeUS,CR,CP,CY", "Qfff",
+                       time_us,
+                       candidate_output.x,
+                       candidate_output.y,
+                       candidate_output.z);
+
+    // CCSS: independent shadow ESO states and diagnostic flags.
+    AP::logger().Write("CCSS", "TimeUS,Z1R,Z2R,Z3R,Z1P,Z2P,Z3P,Z1Y,Z2Y,Z3Y,Flg",
+                       "QfffffffffI",
+                       time_us,
+                       _shadow_rate_roll_adrc.get_z1(),
+                       _shadow_rate_roll_adrc.get_z2(),
+                       _shadow_rate_roll_adrc.get_z3(),
+                       _shadow_rate_pitch_adrc.get_z1(),
+                       _shadow_rate_pitch_adrc.get_z2(),
+                       _shadow_rate_pitch_adrc.get_z3(),
+                       _shadow_rate_yaw_adrc.get_z1(),
+                       _shadow_rate_yaw_adrc.get_z2(),
+                       _shadow_rate_yaw_adrc.get_z3(),
+                       flags);
+
+    // CCSF: filtered targets, filtered gyro measurements and feedforward terms.
+    AP::logger().Write("CCSF", "TimeUS,FTR,FTP,FTY,FGR,FGP,FGY,FFR,FFP,FFY",
+                       "Qfffffffff",
+                       time_us,
+                       _shadow_roll_debug.target_filtered,
+                       _shadow_pitch_debug.target_filtered,
+                       _shadow_yaw_debug.target_filtered,
+                       _shadow_roll_debug.measurement_filtered,
+                       _shadow_pitch_debug.measurement_filtered,
+                       _shadow_yaw_debug.measurement_filtered,
+                       _shadow_roll_debug.ff_output,
+                       _shadow_pitch_debug.ff_output,
+                       _shadow_yaw_debug.ff_output);
+}
+
+bool AC_CustomControl_ADRC::shadow_enabled() const
+{
+    return int8_t(_shadow_enabled.get()) != 0;
+}
+
+bool AC_CustomControl_ADRC::is_shadow_state_inhibited(const ControllerInput& input) const
+{
+    return input.ground_or_idle || input.spool_transition ||
+           !input.throttle_unlimited || input.low_control_authority;
+}
+
+void AC_CustomControl_ADRC::reset_shadow_controller_state()
+{
+    Vector3f gyro_latest(0.0f, 0.0f, 0.0f);
+    if (_ahrs != nullptr) {
+        gyro_latest = _ahrs->get_gyro_latest();
+    }
+
+    _shadow_rate_roll_adrc.reset_eso(gyro_latest.x);
+    _shadow_rate_pitch_adrc.reset_eso(gyro_latest.y);
+    _shadow_rate_yaw_adrc.reset_eso(gyro_latest.z);
+    _shadow_rate_roll_adrc.reset_filter();
+    _shadow_rate_pitch_adrc.reset_filter();
+    _shadow_rate_yaw_adrc.reset_filter();
+
+    _shadow_roll_debug = {};
+    _shadow_pitch_debug = {};
+    _shadow_yaw_debug = {};
 }
 
 bool AC_CustomControl_ADRC::option_enabled(uint8_t option) const

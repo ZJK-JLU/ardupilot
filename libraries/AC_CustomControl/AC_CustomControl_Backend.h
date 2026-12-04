@@ -23,6 +23,11 @@ public:
     // update controller, return roll, pitch, yaw controller output
     virtual Vector3f update() = 0;
 
+    // Optional observer/diagnostic path. Called every custom-control fast-loop cycle,
+    // after any active custom output has been written. Implementations must not write
+    // to AP_Motors or modify the native rate-controller state from this method.
+    virtual void update_shadow() {}
+
     // reset controller to avoid build up or abrupt response upon switch, ex: integrator, filter
     virtual void reset() = 0;
 

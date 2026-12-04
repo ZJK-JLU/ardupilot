@@ -325,6 +325,142 @@ bool AC_ADRC::update_all(float target,
     return true;
 }
 
+bool AC_ADRC::update_shadow(float target,
+                            float measurement,
+                            float observer_input,
+                            bool motor_limited,
+                            float external_leak_fraction,
+                            float& candidate_output,
+                            ShadowDebug* debug)
+{
+    candidate_output = NAN;
+    reset_shadow_debug(debug);
+
+    if (!isfinite(target) || !isfinite(measurement) || !isfinite(observer_input) ||
+        !validate_shadow_params() || !isfinite(external_leak_fraction) || (external_leak_fraction < 0.0f)) {
+        return false;
+    }
+
+    if (_flags.reset_filter) {
+        _flags.reset_filter = false;
+        reset_eso(measurement);
+        reset_runtime_state(target, measurement);
+    }
+
+    const float wc = _wc.get();
+    const float wo = _wo.get();
+    const float b0 = _b0.get();
+    const float delta = _delta.get();
+    const int8_t order = int8_t(_order.get());
+
+    // Keep the same Heli leaky-I mapping as the active ADRC. This is distinct from
+    // actuator/output limiting: it mirrors the native controller's requested slow-state leak.
+    const float external_leak = constrain_float(external_leak_fraction, 0.0f, 1.0f);
+    const bool external_leak_active = external_leak > 0.0f;
+    if (external_leak_active) {
+        leak_slow_states(external_leak);
+    }
+
+    const float target_filtered = apply_lpf(target, _fltt_hz.get(), _target_lpf_state, _target_lpf_initialised);
+    const float measurement_notched = apply_notch(measurement);
+    const float measurement_filtered = apply_lpf(measurement_notched, _fltg_hz.get(), _measurement_lpf_state, _measurement_lpf_initialised);
+
+    if (!isfinite(target_filtered) || !isfinite(measurement_filtered)) {
+        reset_eso(measurement);
+        return false;
+    }
+
+    float target_derivative = 0.0f;
+    if (_last_target_valid) {
+        target_derivative = (target_filtered - _last_target_filtered) / _dt;
+    }
+    _last_target_filtered = target_filtered;
+    _last_target_valid = true;
+
+    // Match the active ADRC control law exactly. The result is a diagnostic candidate only.
+    const float e1 = target_filtered - _z1;
+    const float e2 = -_z2;
+    const float e = _z1 - measurement_filtered;
+    const float sigma = 1.0f / (sq(e) + 1.0f);
+
+    float adrc_output = 0.0f;
+    switch (order) {
+    case 1:
+        adrc_output = (wc * fal(e1, 0.5f, delta) - sigma * _z2) / b0;
+        break;
+
+    case 2: {
+        const float kp = sq(wc);
+        const float kd = 2.0f * wc;
+        adrc_output = (kp * fal(e1, 0.5f, delta) + kd * fal(e2, 0.25f, delta) - sigma * _z3) / b0;
+        break;
+    }
+
+    default:
+        return false;
+    }
+
+    const float ff_output = _ff.get() * target_filtered + _dff.get() * target_derivative;
+    const float raw_output = adrc_output + ff_output;
+    if (!isfinite(raw_output)) {
+        reset_eso(measurement);
+        return false;
+    }
+
+    // Shadow mode has no actuator output path. Therefore only real mixer/actuator
+    // saturation can activate this observer leak; the shadow candidate's own magnitude,
+    // output limit, blend factor, and slew rate must not affect its ESO update.
+    const bool antiwindup_active = motor_limited;
+    const float leak = constrain_float(_aw_leak.get() * _dt, 0.0f, 1.0f);
+    const float leak_scale = 1.0f - leak;
+
+    switch (order) {
+    case 1: {
+        const float fe = fal(e, 0.5f, delta);
+        const float beta1 = 2.0f * wo;
+        const float beta2 = sq(wo);
+        _z1 = _z1 + _dt * (_z2 - beta1 * e + b0 * observer_input);
+        if (antiwindup_active) {
+            _z2 *= leak_scale;
+        } else {
+            _z2 = _z2 + _dt * (-beta2 * fe);
+        }
+        _z3 = 0.0f;
+        break;
+    }
+
+    case 2: {
+        const float beta1 = 3.0f * wo;
+        const float beta2 = 3.0f * sq(wo);
+        const float beta3 = wo * wo * wo;
+        const float fe = fal(e, 0.5f, delta);
+        const float fe1 = fal(e, 0.25f, delta);
+        _z1 = _z1 + _dt * (_z2 - beta1 * e);
+        const float z2_update = _z3 - beta2 * fe + b0 * observer_input;
+        const float z3_update = -beta3 * fe1;
+        if (antiwindup_active) {
+            _z2 = (_z2 + _dt * z2_update) * leak_scale;
+            _z3 = (_z3 + _dt * z3_update) * leak_scale;
+        } else {
+            _z2 = _z2 + _dt * z2_update;
+            _z3 = _z3 + _dt * z3_update;
+        }
+        break;
+    }
+    }
+
+    if (!isfinite(_z1) || !isfinite(_z2) || !isfinite(_z3)) {
+        reset_eso(measurement);
+        return false;
+    }
+
+    candidate_output = raw_output;
+    fill_shadow_debug(debug, target_filtered, measurement_filtered, adrc_output, ff_output,
+                      raw_output, observer_input, motor_limited, antiwindup_active,
+                      external_leak_active, true);
+    return true;
+}
+
 float AC_ADRC::update_all(float target, float measurement, bool motor_limited)
 {
     float output = NAN;
@@ -444,6 +580,82 @@ bool AC_ADRC::validate_params(float output_limit, float output_scale) const
         return false;
     }
     return true;
+}
+
+bool AC_ADRC::validate_shadow_params() const
+{
+    const float wc = _wc.get();
+    const float wo = _wo.get();
+    const float b0 = _b0.get();
+    const float delta = _delta.get();
+    const int8_t order = int8_t(_order.get());
+    const float fltt = _fltt_hz.get();
+    const float fltg = _fltg_hz.get();
+    const float nfrq = _nfrq_hz.get();
+    const float nbw = _nbw_hz.get();
+    const float ff = _ff.get();
+    const float dff = _dff.get();
+    const float aw_leak = _aw_leak.get();
+
+    if (!is_positive(_dt) || !isfinite(_dt) ||
+        !isfinite(wc) || !is_positive(wc) ||
+        !isfinite(wo) || !is_positive(wo) ||
+        !isfinite(b0) || !is_positive(b0) ||
+        !isfinite(delta) || !is_positive(delta) ||
+        ((order != 1) && (order != 2)) ||
+        !isfinite(fltt) || (fltt < 0.0f) ||
+        !isfinite(fltg) || (fltg < 0.0f) ||
+        !isfinite(nfrq) || (nfrq < 0.0f) ||
+        !isfinite(nbw) || (nbw < 0.0f) ||
+        !isfinite(ff) || !isfinite(dff) ||
+        !isfinite(aw_leak) || (aw_leak < 0.0f)) {
+        return false;
+    }
+    return true;
+}
+
+void AC_ADRC::reset_shadow_debug(ShadowDebug* debug) const
+{
+    if (debug == nullptr) {
+        return;
+    }
+    debug->target_filtered = NAN;
+    debug->measurement_filtered = NAN;
+    debug->adrc_output = NAN;
+    debug->ff_output = NAN;
+    debug->raw_output = NAN;
+    debug->observer_input = NAN;
+    debug->motor_limited = false;
+    debug->antiwindup_active = false;
+    debug->external_leak_active = false;
+    debug->valid = false;
+}
+
+void AC_ADRC::fill_shadow_debug(ShadowDebug* debug,
+                                float target_filtered,
+                                float measurement_filtered,
+                                float adrc_output,
+                                float ff_output,
+                                float raw_output,
+                                float observer_input,
+                                bool motor_limited,
+                                bool antiwindup_active,
+                                bool external_leak_active,
+                                bool valid) const
+{
+    if (debug == nullptr) {
+        return;
+    }
+    debug->target_filtered = target_filtered;
+    debug->measurement_filtered = measurement_filtered;
+    debug->adrc_output = adrc_output;
+    debug->ff_output = ff_output;
+    debug->raw_output = raw_output;
+    debug->observer_input = observer_input;
+    debug->motor_limited = motor_limited;
+    debug->antiwindup_active = antiwindup_active;
+    debug->external_leak_active = external_leak_active;
+    debug->valid = valid;
 }
 
 float AC_ADRC::apply_lpf(float input, float cutoff_hz, float& state, bool& initialised) const

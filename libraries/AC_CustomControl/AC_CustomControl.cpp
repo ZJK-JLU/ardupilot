@@ -86,15 +86,27 @@ void AC_CustomControl::init(void)
     }
 }
 
-// run custom controller if it is activated by RC switch and appropriate type is selected
+// run the active custom controller when selected, then run any backend shadow observer
 void AC_CustomControl::update(void)
 {
-    if (!is_safe_to_run()) {
+    // Track the current cycle separately from the persistent last-applied value used
+    // by the existing bumpless handover path.
+    _current_applied_motor_out = Vector3f(NAN, NAN, NAN);
+
+    if (_backend == nullptr) {
         return;
     }
 
-    const Vector3f motor_out_rpy = _backend->update();
-    motor_set(motor_out_rpy);
+    // The active path remains exactly as before: it is gated by the RC switch and may
+    // return per-axis NAN values to leave the native Heli PID output untouched.
+    if (is_safe_to_run()) {
+        const Vector3f motor_out_rpy = _backend->update();
+        motor_set(motor_out_rpy);
+    }
+
+    // Run diagnostic observers even while the native controller owns all axes. This
+    // method has no output return value and must never write to AP_Motors.
+    _backend->update_shadow();
 }
 
 // choose which axis to apply custom controller output
@@ -113,6 +125,7 @@ void AC_CustomControl::motor_set(const Vector3f& rpy) {
         const float roll_out = constrain_float(rpy.x, -AC_ATTITUDE_RATE_RP_CONTROLLER_OUT_MAX, AC_ATTITUDE_RATE_RP_CONTROLLER_OUT_MAX);
         motors->set_roll(roll_out);
         _last_applied_motor_out.x = roll_out;
+        _current_applied_motor_out.x = roll_out;
         if (suppress_integrators) {
             _att_control->get_rate_roll_pid().set_integrator(0.0f);
         }
@@ -121,6 +134,7 @@ void AC_CustomControl::motor_set(const Vector3f& rpy) {
         const float pitch_out = constrain_float(rpy.y, -AC_ATTITUDE_RATE_RP_CONTROLLER_OUT_MAX, AC_ATTITUDE_RATE_RP_CONTROLLER_OUT_MAX);
         motors->set_pitch(pitch_out);
         _last_applied_motor_out.y = pitch_out;
+        _current_applied_motor_out.y = pitch_out;
         if (suppress_integrators) {
             _att_control->get_rate_pitch_pid().set_integrator(0.0f);
         }
@@ -129,6 +143,7 @@ void AC_CustomControl::motor_set(const Vector3f& rpy) {
         const float yaw_out = constrain_float(rpy.z, -AC_ATTITUDE_RATE_YAW_CONTROLLER_OUT_MAX, AC_ATTITUDE_RATE_YAW_CONTROLLER_OUT_MAX);
         motors->set_yaw(yaw_out);
         _last_applied_motor_out.z = yaw_out;
+        _current_applied_motor_out.z = yaw_out;
         if (suppress_integrators) {
             _att_control->get_rate_yaw_pid().set_integrator(0.0f);
         }
@@ -202,12 +217,24 @@ void AC_CustomControl::set_custom_controller(bool enabled)
     if (!enabled) {
         GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Custom controller is OFF");
 
-        // Seed the native rate controller before the backend ramps its override out.
-        // Do not reset the backend here; it still needs its ADRC state to generate the
-        // custom side of the blend until the transition reaches zero.
-        if (_controller_type > CustomControlType::CONT_EMPTY) {
+        // Only seed/reset the native rate controller if the custom controller
+        // actually wrote an output during the most recent fast-loop update.
+        // A configured ADRC backend may be running in shadow-only mode, or the RC
+        // switch may be turned off before the first custom output is applied.
+        // _current_applied_motor_out is cleared at the start of update() and is
+        // populated only by motor_set() after writing an axis to AP_Motors.
+        const bool custom_output_was_applied =
+            _custom_controller_active &&
+            (isfinite(_current_applied_motor_out.x) ||
+             isfinite(_current_applied_motor_out.y) ||
+             isfinite(_current_applied_motor_out.z));
+
+        if (custom_output_was_applied) {
             reset_main_att_controller();
         }
+
+        // Do not reset the backend here; it still needs its ADRC state to generate
+        // the custom side of the blend until the transition reaches zero.
         _backend->set_enabled(false);
         _custom_controller_active = false;
         log_switch();

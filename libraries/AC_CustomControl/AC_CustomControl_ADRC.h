@@ -12,6 +12,7 @@ public:
     AC_CustomControl_ADRC(AC_CustomControl& frontend, AP_AHRS_View*& ahrs, AC_AttitudeControl*& att_control, AP_Motors* motors, float dt);
 
     Vector3f update(void) override;
+    void update_shadow(void) override;
     void reset(void) override;
     void set_enabled(bool enabled) override;
     bool is_transition_active() const override;
@@ -111,8 +112,15 @@ protected:
     void reset_for_spool_inhibition();
     void reset_axis_state_if_disabled(const ControllerInput& input);
     void log_adrc(const ControllerInput& input, const ControllerOutput& output) const;
+    void log_shadow_adrc(const ControllerInput& input,
+                         const Vector3f& actual_input,
+                         const Vector3f& candidate_output,
+                         const Vector3f& custom_input_mask) const;
 
     bool option_enabled(uint8_t option) const;
+    bool shadow_enabled() const;
+    bool is_shadow_state_inhibited(const ControllerInput& input) const;
+    void reset_shadow_controller_state();
     bool piro_comp_enabled() const;
     float get_switch_blend_time() const;
     float update_custom_blend(float dt_s);
@@ -127,6 +135,12 @@ protected:
     AC_ADRC _rate_pitch_adrc;
     AC_ADRC _rate_yaw_adrc;
 
+    // Shadow ADRC has independent AP_Param subgroups, ESO states and filter histories.
+    // It always computes diagnostically and never contributes to the motor output vector.
+    AC_ADRC _shadow_rate_roll_adrc;
+    AC_ADRC _shadow_rate_pitch_adrc;
+    AC_ADRC _shadow_rate_yaw_adrc;
+
     enum ADRCOption : uint8_t {
         // Keep bit 2 for compatibility with the earlier interface. Bits 0 and 1 are intentionally
         // unused in the rate-loop-only backend because the native angle loop now handles feed-forward
@@ -135,6 +149,7 @@ protected:
 
         // Optional high-rate ADRC logs. Disabled by default to avoid extra logging load on real hardware.
         OPTION_LOG_ADRC = 1U << 4,
+        OPTION_LOG_SHADOW_ADRC = 1U << 5,
     };
 
     // Parameters for the custom rate-loop backend interface layer.
@@ -144,6 +159,7 @@ protected:
     AP_Int8  _options;
     AP_Int8  _piro_comp_enabled;
     AP_Float _switch_blend_time;
+    AP_Int8  _shadow_enabled;
 
     // General user parameters passed through to the custom rate-controller body.
     // They are not consumed by the interface layer; use them inside run_user_controller().
@@ -157,10 +173,16 @@ protected:
     AC_ADRC::UpdateDebug _pitch_debug;
     AC_ADRC::UpdateDebug _yaw_debug;
 
+    AC_ADRC::ShadowDebug _shadow_roll_debug;
+    AC_ADRC::ShadowDebug _shadow_pitch_debug;
+    AC_ADRC::ShadowDebug _shadow_yaw_debug;
+
     float _custom_blend;
     bool _desired_enabled;
     bool _spool_inhibit_reset_done;
     bool _controller_has_run;
+    bool _shadow_was_enabled;
+    bool _shadow_spool_inhibit_reset_done;
 };
 
 #endif  // AP_CUSTOMCONTROL_ADRC_ENABLED
