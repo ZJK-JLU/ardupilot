@@ -111,6 +111,24 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: RAT_RLL_AWLK
     // @DisplayName: ADRC roll axis anti-windup leak
     // @User: Advanced
+    // @Param: RAT_RLL_TDR
+    // @DisplayName: RAT_RLL second-order TD fst r
+    // @User: Advanced
+    // @Param: RAT_RLL_TDH0
+    // @DisplayName: RAT_RLL second-order TD fst h0 (seconds)
+    // @User: Advanced
+    // @Param: RAT_RLL_KP
+    // @DisplayName: RAT_RLL second-order NLSEF Kp (direct output gain)
+    // @User: Advanced
+    // @Param: RAT_RLL_KD
+    // @DisplayName: RAT_RLL second-order NLSEF Kd (direct output gain)
+    // @User: Advanced
+    // @Param: RAT_RLL_ALP1
+    // @DisplayName: RAT_RLL second-order fal alpha1
+    // @User: Advanced
+    // @Param: RAT_RLL_ALP2
+    // @DisplayName: RAT_RLL second-order fal alpha2
+    // @User: Advanced
     AP_SUBGROUPINFO(_rate_roll_adrc, "RAT_RLL_", 8, AC_CustomControl_ADRC, AC_ADRC),
 
     // @Param: RAT_PIT_WC
@@ -168,6 +186,24 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: RAT_PIT_AWLK
     // @DisplayName: ADRC pitch axis anti-windup leak
     // @User: Advanced
+    // @Param: RAT_PIT_TDR
+    // @DisplayName: RAT_PIT second-order TD fst r
+    // @User: Advanced
+    // @Param: RAT_PIT_TDH0
+    // @DisplayName: RAT_PIT second-order TD fst h0 (seconds)
+    // @User: Advanced
+    // @Param: RAT_PIT_KP
+    // @DisplayName: RAT_PIT second-order NLSEF Kp (direct output gain)
+    // @User: Advanced
+    // @Param: RAT_PIT_KD
+    // @DisplayName: RAT_PIT second-order NLSEF Kd (direct output gain)
+    // @User: Advanced
+    // @Param: RAT_PIT_ALP1
+    // @DisplayName: RAT_PIT second-order fal alpha1
+    // @User: Advanced
+    // @Param: RAT_PIT_ALP2
+    // @DisplayName: RAT_PIT second-order fal alpha2
+    // @User: Advanced
     AP_SUBGROUPINFO(_rate_pitch_adrc, "RAT_PIT_", 9, AC_CustomControl_ADRC, AC_ADRC),
 
     // @Param: RAT_YAW_WC
@@ -224,6 +260,24 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
 
     // @Param: RAT_YAW_AWLK
     // @DisplayName: ADRC yaw axis anti-windup leak
+    // @User: Advanced
+    // @Param: RAT_YAW_TDR
+    // @DisplayName: RAT_YAW second-order TD fst r
+    // @User: Advanced
+    // @Param: RAT_YAW_TDH0
+    // @DisplayName: RAT_YAW second-order TD fst h0 (seconds)
+    // @User: Advanced
+    // @Param: RAT_YAW_KP
+    // @DisplayName: RAT_YAW second-order NLSEF Kp (direct output gain)
+    // @User: Advanced
+    // @Param: RAT_YAW_KD
+    // @DisplayName: RAT_YAW second-order NLSEF Kd (direct output gain)
+    // @User: Advanced
+    // @Param: RAT_YAW_ALP1
+    // @DisplayName: RAT_YAW second-order fal alpha1
+    // @User: Advanced
+    // @Param: RAT_YAW_ALP2
+    // @DisplayName: RAT_YAW second-order fal alpha2
     // @User: Advanced
     AP_SUBGROUPINFO(_rate_yaw_adrc, "RAT_YAW_", 10, AC_CustomControl_ADRC, AC_ADRC),
 
@@ -297,6 +351,24 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: SHD_RLL_AWLK
     // @DisplayName: Shadow rll ESO slow-state leak rate
     // @User: Advanced
+    // @Param: SHD_RLL_TDR
+    // @DisplayName: SHD_RLL second-order TD fst r
+    // @User: Advanced
+    // @Param: SHD_RLL_TDH0
+    // @DisplayName: SHD_RLL second-order TD fst h0 (seconds)
+    // @User: Advanced
+    // @Param: SHD_RLL_KP
+    // @DisplayName: SHD_RLL second-order NLSEF Kp (direct output gain)
+    // @User: Advanced
+    // @Param: SHD_RLL_KD
+    // @DisplayName: SHD_RLL second-order NLSEF Kd (direct output gain)
+    // @User: Advanced
+    // @Param: SHD_RLL_ALP1
+    // @DisplayName: SHD_RLL second-order fal alpha1
+    // @User: Advanced
+    // @Param: SHD_RLL_ALP2
+    // @DisplayName: SHD_RLL second-order fal alpha2
+    // @User: Advanced
     AP_SUBGROUPINFO(_shadow_rate_roll_adrc, "SHD_RLL_", 14, AC_CustomControl_ADRC, AC_ADRC),
     // @Param: SHD_PIT_WC
     // @DisplayName: Shadow pit control bandwidth (rad/s)
@@ -344,6 +416,24 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: SHD_PIT_AWLK
     // @DisplayName: Shadow pit ESO slow-state leak rate
     // @User: Advanced
+    // @Param: SHD_PIT_TDR
+    // @DisplayName: SHD_PIT second-order TD fst r
+    // @User: Advanced
+    // @Param: SHD_PIT_TDH0
+    // @DisplayName: SHD_PIT second-order TD fst h0 (seconds)
+    // @User: Advanced
+    // @Param: SHD_PIT_KP
+    // @DisplayName: SHD_PIT second-order NLSEF Kp (direct output gain)
+    // @User: Advanced
+    // @Param: SHD_PIT_KD
+    // @DisplayName: SHD_PIT second-order NLSEF Kd (direct output gain)
+    // @User: Advanced
+    // @Param: SHD_PIT_ALP1
+    // @DisplayName: SHD_PIT second-order fal alpha1
+    // @User: Advanced
+    // @Param: SHD_PIT_ALP2
+    // @DisplayName: SHD_PIT second-order fal alpha2
+    // @User: Advanced
     AP_SUBGROUPINFO(_shadow_rate_pitch_adrc, "SHD_PIT_", 15, AC_CustomControl_ADRC, AC_ADRC),
     // @Param: SHD_YAW_WC
     // @DisplayName: Shadow yaw control bandwidth (rad/s)
@@ -390,6 +480,24 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @User: Advanced
     // @Param: SHD_YAW_AWLK
     // @DisplayName: Shadow yaw ESO slow-state leak rate
+    // @User: Advanced
+    // @Param: SHD_YAW_TDR
+    // @DisplayName: SHD_YAW second-order TD fst r
+    // @User: Advanced
+    // @Param: SHD_YAW_TDH0
+    // @DisplayName: SHD_YAW second-order TD fst h0 (seconds)
+    // @User: Advanced
+    // @Param: SHD_YAW_KP
+    // @DisplayName: SHD_YAW second-order NLSEF Kp (direct output gain)
+    // @User: Advanced
+    // @Param: SHD_YAW_KD
+    // @DisplayName: SHD_YAW second-order NLSEF Kd (direct output gain)
+    // @User: Advanced
+    // @Param: SHD_YAW_ALP1
+    // @DisplayName: SHD_YAW second-order fal alpha1
+    // @User: Advanced
+    // @Param: SHD_YAW_ALP2
+    // @DisplayName: SHD_YAW second-order fal alpha2
     // @User: Advanced
     AP_SUBGROUPINFO(_shadow_rate_yaw_adrc, "SHD_YAW_", 16, AC_CustomControl_ADRC, AC_ADRC),
     AP_GROUPEND
@@ -1058,7 +1166,8 @@ void AC_CustomControl_ADRC::log_shadow_adrc(const ControllerInput& input,
                        _shadow_rate_yaw_adrc.get_z3(),
                        flags);
 
-    // CCSF: filtered targets, filtered gyro measurements and feedforward terms.
+    // CCSF: FTR/FTP/FTY = TD v1 for ORDR=2, LPF target for ORDR=1.
+    // FGR/FGP/FGY retain filtered gyro; FF* retain optional feedforward.
     AP::logger().Write("CCSF", "TimeUS,FTR,FTP,FTY,FGR,FGP,FGY,FFR,FFP,FFY",
                        "Qfffffffff",
                        time_us,

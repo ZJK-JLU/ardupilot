@@ -78,7 +78,8 @@ public:
     // Reset ESO states around the current measured angular rate.
     void reset_eso(float measurement);
 
-    // Reset filters, target derivative state, notch state and output slew state on the next update.
+    // Reset filters, TD states (v1=v2=0 as in the supplied MATLAB), target derivative,
+    // notch state and output slew state on the next update.
     void reset_filter();
 
     // Keep the controller sample time aligned with the custom-control scheduler.
@@ -89,7 +90,14 @@ public:
 
     // Set the default B0 after parent AP_Param defaults are applied. EEPROM-loaded
     // values still override this during AC_CustomControl::init().
-    void set_b0_default(float b0_default) { _b0.set(b0_default); }
+    // Newly added second-order Kp/Kd are direct command gains: they are NOT divided by B0.
+    // Seed the six axis instances with legacy-equivalent nominal feedback scales (WC=10)
+    // before EEPROM values are loaded; user-set KP/KD independently override these seeds.
+    void set_b0_default(float b0_default) {
+        _b0.set(b0_default);
+        _nlsef_kp.set(100.0f / b0_default);
+        _nlsef_kd.set(20.0f / b0_default);
+    }
 
     // Rotate roll/pitch slow ESO states for helicopter piro compensation.  Call on the
     // roll-axis object and pass the pitch-axis object.  This intentionally rotates z2
@@ -108,6 +116,11 @@ public:
 protected:
     float fal(float e, float alpha, float delta) const;
     float sign(float x) const;
+    // Discrete Han fst tracking differentiator as supplied by the user.
+    float fst(float x1, float x2, float r, float h0) const;
+    bool update_td(float target, float& v1, float& v2);
+    // Second-order nonlinear state-error feedback: u0 = Kp*fal(e1,a1,d) + Kd*fal(e2,a2,d).
+    float sencl(float e1, float e2, float a1, float a2, float delta, float kp, float kd) const;
     bool validate_params(float output_limit, float output_scale) const;
     bool validate_shadow_params() const;
     void reset_shadow_debug(ShadowDebug* debug) const;
@@ -155,6 +168,14 @@ protected:
     AP_Float _delta;       // fal linear zone length
     AP_Int8  _order;       // ADRC model order: 1 or 2
 
+    // Second-order TD + SENCL parameters only; first-order ADRC remains unchanged.
+    AP_Float _td_r;        // fst acceleration parameter, units rad/s^3 for a rate target
+    AP_Float _td_h0;       // fst filter integration horizon (seconds), independent of scheduler dt
+    AP_Float _nlsef_kp;    // independent SENCL proportional gain, direct normalized command scale
+    AP_Float _nlsef_kd;    // independent SENCL derivative gain, direct normalized command scale
+    AP_Float _nlsef_a1;    // fal exponent on v1-z1
+    AP_Float _nlsef_a2;    // fal exponent on v2-z2
+
     // Optional terms added for helicopter practical use. Defaults preserve the original ADRC law
     // except for the light target/gyro low-pass filters.
     AP_Float _ff;          // rate feed-forward, normalized output per rad/s
@@ -170,6 +191,10 @@ protected:
     float _z1;
     float _z2;
     float _z3;
+
+    // Per-instance TD state, separate for active and shadow ADRC and for each axis.
+    float _td_v1;
+    float _td_v2;
 
     // Runtime filter and feed-forward state.
     float _target_lpf_state;

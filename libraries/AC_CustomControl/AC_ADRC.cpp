@@ -104,6 +104,49 @@ const AP_Param::GroupInfo AC_ADRC::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("AWLK", 14, AC_ADRC, _aw_leak, 1.0f),
 
+    // @Param: TDR
+    // @DisplayName: Second-order TD fst r
+    // @Description: Tracking differentiator fst acceleration scale for rate targets; positive. Only used for ORDR=2.
+    // @Range: 0.001 100000
+    // @User: Advanced
+    AP_GROUPINFO("TDR", 15, AC_ADRC, _td_r, 100.0f),
+
+    // @Param: TDH0
+    // @DisplayName: Second-order TD fst h0 (s)
+    // @Description: Tracking differentiator fst horizon h0, separate from the loop time step dt. Only used for ORDR=2.
+    // @Range: 0.0001 0.2
+    // @Units: s
+    // @User: Advanced
+    AP_GROUPINFO("TDH0", 16, AC_ADRC, _td_h0, 0.0125f),
+
+    // @Param: KP
+    // @DisplayName: Second-order SENCL Kp
+    // @Description: Direct NLSEF output gain; u0 is NOT divided by B0. Independent of WC in ORDR=2.
+    // @Range: 0.00001 10000
+    // @User: Advanced
+    AP_GROUPINFO("KP", 17, AC_ADRC, _nlsef_kp, 1.0f),
+
+    // @Param: KD
+    // @DisplayName: Second-order SENCL Kd
+    // @Description: Direct derivative feedback gain; u0 is NOT divided by B0. Independent of WC in ORDR=2.
+    // @Range: 0 10000
+    // @User: Advanced
+    AP_GROUPINFO("KD", 18, AC_ADRC, _nlsef_kd, 0.2f),
+
+    // @Param: ALP1
+    // @DisplayName: Second-order SENCL alpha1
+    // @Description: fal exponent for e1=v1-z1. Only used for ORDR=2.
+    // @Range: 0.01 1
+    // @User: Advanced
+    AP_GROUPINFO("ALP1", 19, AC_ADRC, _nlsef_a1, 0.5f),
+
+    // @Param: ALP2
+    // @DisplayName: Second-order SENCL alpha2
+    // @Description: fal exponent for e2=v2-z2. Only used for ORDR=2.
+    // @Range: 0.01 1
+    // @User: Advanced
+    AP_GROUPINFO("ALP2", 20, AC_ADRC, _nlsef_a2, 0.25f),
+
     AP_GROUPEND
 };
 
@@ -111,6 +154,8 @@ AC_ADRC::AC_ADRC(float b0_default, float dt) :
     _z1(0.0f),
     _z2(0.0f),
     _z3(0.0f),
+    _td_v1(0.0f),
+    _td_v2(0.0f),
     _target_lpf_state(0.0f),
     _measurement_lpf_state(0.0f),
     _last_target_filtered(0.0f),
@@ -128,6 +173,8 @@ AC_ADRC::AC_ADRC(float b0_default, float dt) :
 {
     AP_Param::setup_object_defaults(this, var_info);
     _b0.set(b0_default);
+    _nlsef_kp.set(100.0f / b0_default);
+    _nlsef_kd.set(20.0f / b0_default);
     _flags.reset_filter = true;
 }
 
@@ -176,7 +223,19 @@ bool AC_ADRC::update_all(float target,
         leak_slow_states(external_leak);
     }
 
-    const float target_filtered = apply_lpf(target, _fltt_hz.get(), _target_lpf_state, _target_lpf_initialised);
+    // ORDR=2: exact user-supplied 2-state fst TD on the unfiltered rate target.
+    // ORDR=1: retain the original first-order target LPF and feedback law.
+    float target_filtered = NAN;
+    float td_v2 = 0.0f;
+    if (order == 2) {
+        if (!update_td(target, target_filtered, td_v2)) {
+            reset_eso(measurement);
+            reset_filter();
+            return false;
+        }
+    } else {
+        target_filtered = apply_lpf(target, _fltt_hz.get(), _target_lpf_state, _target_lpf_initialised);
+    }
     const float measurement_notched = apply_notch(measurement);
     const float measurement_filtered = apply_lpf(measurement_notched, _fltg_hz.get(), _measurement_lpf_state, _measurement_lpf_initialised);
 
@@ -185,8 +244,9 @@ bool AC_ADRC::update_all(float target,
         return false;
     }
 
-    float target_derivative = 0.0f;
-    if (_last_target_valid) {
+    // With TD, use v2 directly as the DFF derivative instead of finite-differencing v1.
+    float target_derivative = (order == 2) ? td_v2 : 0.0f;
+    if ((order == 1) && _last_target_valid) {
         target_derivative = (target_filtered - _last_target_filtered) / _dt;
     }
     _last_target_filtered = target_filtered;
@@ -196,7 +256,7 @@ bool AC_ADRC::update_all(float target,
     const float e1 = target_filtered - _z1;
 
     // control derivation error
-    const float e2 = -_z2;
+    const float e2 = (order == 2) ? (td_v2 - _z2) : -_z2;
 
     // state estimation error
     const float e = _z1 - measurement_filtered;
@@ -211,10 +271,11 @@ bool AC_ADRC::update_all(float target,
         break;
 
     case 2: {
-        const float kp = sq(wc);
-        const float kd = 2.0f * wc;
-        // Nonlinear second-order ADRC control law from the original implementation.
-        adrc_output = (kp * fal(e1, 0.5f, delta) + kd * fal(e2, 0.25f, delta) - sigma * _z3) / b0;
+        // Requested SENCL structure: e1=v1-z1, e2=v2-z2.
+        // IMPORTANT: u = u0 - z3/B0, *not* (u0-z3)/B0.
+        const float u0 = sencl(e1, e2, _nlsef_a1.get(), _nlsef_a2.get(),
+                               delta, _nlsef_kp.get(), _nlsef_kd.get());
+        adrc_output = u0 - _z3 / b0;
         break;
     }
 
@@ -361,7 +422,19 @@ bool AC_ADRC::update_shadow(float target,
         leak_slow_states(external_leak);
     }
 
-    const float target_filtered = apply_lpf(target, _fltt_hz.get(), _target_lpf_state, _target_lpf_initialised);
+    // ORDR=2: exact user-supplied 2-state fst TD on the unfiltered rate target.
+    // ORDR=1: retain the original first-order target LPF and feedback law.
+    float target_filtered = NAN;
+    float td_v2 = 0.0f;
+    if (order == 2) {
+        if (!update_td(target, target_filtered, td_v2)) {
+            reset_eso(measurement);
+            reset_filter();
+            return false;
+        }
+    } else {
+        target_filtered = apply_lpf(target, _fltt_hz.get(), _target_lpf_state, _target_lpf_initialised);
+    }
     const float measurement_notched = apply_notch(measurement);
     const float measurement_filtered = apply_lpf(measurement_notched, _fltg_hz.get(), _measurement_lpf_state, _measurement_lpf_initialised);
 
@@ -370,8 +443,9 @@ bool AC_ADRC::update_shadow(float target,
         return false;
     }
 
-    float target_derivative = 0.0f;
-    if (_last_target_valid) {
+    // With TD, use v2 directly as the DFF derivative instead of finite-differencing v1.
+    float target_derivative = (order == 2) ? td_v2 : 0.0f;
+    if ((order == 1) && _last_target_valid) {
         target_derivative = (target_filtered - _last_target_filtered) / _dt;
     }
     _last_target_filtered = target_filtered;
@@ -379,7 +453,7 @@ bool AC_ADRC::update_shadow(float target,
 
     // Match the active ADRC control law exactly. The result is a diagnostic candidate only.
     const float e1 = target_filtered - _z1;
-    const float e2 = -_z2;
+    const float e2 = (order == 2) ? (td_v2 - _z2) : -_z2;
     const float e = _z1 - measurement_filtered;
     const float sigma = 1.0f / (sq(e) + 1.0f);
 
@@ -390,9 +464,9 @@ bool AC_ADRC::update_shadow(float target,
         break;
 
     case 2: {
-        const float kp = sq(wc);
-        const float kd = 2.0f * wc;
-        adrc_output = (kp * fal(e1, 0.5f, delta) + kd * fal(e2, 0.25f, delta) - sigma * _z3) / b0;
+        const float u0 = sencl(e1, e2, _nlsef_a1.get(), _nlsef_a2.get(),
+                               delta, _nlsef_kp.get(), _nlsef_kd.get());
+        adrc_output = u0 - _z3 / b0;
         break;
     }
 
@@ -480,6 +554,9 @@ void AC_ADRC::reset_eso(float measurement)
 void AC_ADRC::reset_filter()
 {
     _flags.reset_filter = true;
+    // MATLAB persistent v1,v2 initial state after reset.
+    _td_v1 = 0.0f;
+    _td_v2 = 0.0f;
     _target_lpf_initialised = false;
     _measurement_lpf_initialised = false;
     _last_target_valid = false;
@@ -549,6 +626,16 @@ bool AC_ADRC::validate_params(float output_limit, float output_scale) const
     const float smax = _smax.get();
     const float aw_leak = _aw_leak.get();
 
+    // Parameters introduced for the user's second-order TD/SENCL, independently tuned.
+    if ((order == 2) && (!isfinite(_td_r.get()) || !is_positive(_td_r.get()) ||
+                         !isfinite(_td_h0.get()) || !is_positive(_td_h0.get()) ||
+                         !isfinite(_nlsef_kp.get()) || !is_positive(_nlsef_kp.get()) ||
+                         !isfinite(_nlsef_kd.get()) || (_nlsef_kd.get() < 0.0f) ||
+                         !isfinite(_nlsef_a1.get()) || (_nlsef_a1.get() <= 0.0f) || (_nlsef_a1.get() > 1.0f) ||
+                         !isfinite(_nlsef_a2.get()) || (_nlsef_a2.get() <= 0.0f) || (_nlsef_a2.get() > 1.0f))) {
+        return false;
+    }
+
     if (!is_positive(_dt) || !isfinite(_dt)) {
         return false;
     }
@@ -596,6 +683,16 @@ bool AC_ADRC::validate_shadow_params() const
     const float ff = _ff.get();
     const float dff = _dff.get();
     const float aw_leak = _aw_leak.get();
+
+    // Parameters introduced for the user's second-order TD/SENCL, independently tuned.
+    if ((order == 2) && (!isfinite(_td_r.get()) || !is_positive(_td_r.get()) ||
+                         !isfinite(_td_h0.get()) || !is_positive(_td_h0.get()) ||
+                         !isfinite(_nlsef_kp.get()) || !is_positive(_nlsef_kp.get()) ||
+                         !isfinite(_nlsef_kd.get()) || (_nlsef_kd.get() < 0.0f) ||
+                         !isfinite(_nlsef_a1.get()) || (_nlsef_a1.get() <= 0.0f) || (_nlsef_a1.get() > 1.0f) ||
+                         !isfinite(_nlsef_a2.get()) || (_nlsef_a2.get() <= 0.0f) || (_nlsef_a2.get() > 1.0f))) {
+        return false;
+    }
 
     if (!is_positive(_dt) || !isfinite(_dt) ||
         !isfinite(wc) || !is_positive(wc) ||
@@ -731,6 +828,8 @@ void AC_ADRC::reset_runtime_state(float target, float measurement)
     _target_lpf_initialised = true;
     _measurement_lpf_initialised = true;
     _last_target_valid = false;
+    _td_v1 = 0.0f;
+    _td_v2 = 0.0f;
     _notch_x1 = measurement;
     _notch_x2 = measurement;
     _notch_y1 = measurement;
@@ -800,6 +899,41 @@ void AC_ADRC::leak_slow_states(float leak_fraction)
     const float leak_scale = 1.0f - constrain_float(leak_fraction, 0.0f, 1.0f);
     _z2 *= leak_scale;
     _z3 *= leak_scale;
+}
+
+float AC_ADRC::fst(float x1, float x2, float r, float h0) const
+{
+    // Exact branch equations in the supplied MATLAB fst(x1,x2,r,h0).
+    const float y = x1 + x2 * h0;
+    const float d = r * h0;
+    const float d0 = d * h0;
+    const float a0 = sqrtf(sq(d) + 8.0f * r * fabsf(y));
+    const float a = (fabsf(y) > d0)
+        ? x2 + 0.5f * (a0 - d) * sign(y)
+        : x2 + y / h0;
+    return (fabsf(a) > d) ? -r * sign(a) : -r * a / d;
+}
+
+bool AC_ADRC::update_td(float target, float& v1, float& v2)
+{
+    // f = fst(v1-v, v2, r, h0); v1+=dt*v2; v2+=dt*f.
+    // Both increments use old states, matching the simultaneous MATLAB assignments.
+    const float f = fst(_td_v1 - target, _td_v2, _td_r.get(), _td_h0.get());
+    const float next_v1 = _td_v1 + _dt * _td_v2;
+    const float next_v2 = _td_v2 + _dt * f;
+    if (!isfinite(next_v1) || !isfinite(next_v2)) {
+        return false;
+    }
+    _td_v1 = next_v1;
+    _td_v2 = next_v2;
+    v1 = next_v1;
+    v2 = next_v2;
+    return true;
+}
+
+float AC_ADRC::sencl(float e1, float e2, float a1, float a2, float delta, float kp, float kd) const
+{
+    return kp * fal(e1, a1, delta) + kd * fal(e2, a2, delta);
 }
 
 float AC_ADRC::fal(float e, float alpha, float delta) const
