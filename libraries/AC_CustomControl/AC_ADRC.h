@@ -162,11 +162,16 @@ protected:
 
     // Controller parameters.
     AP_Float _wc;          // response bandwidth in rad/s
-    AP_Float _wo;          // ESO bandwidth in rad/s
+    AP_Float _wo;          // first-order ESO bandwidth in rad/s
     AP_Float _b0;          // control gain
     AP_Float _limit;       // normalized local controller output limit; 0 disables local limit
     AP_Float _delta;       // fal linear zone length
     AP_Int8  _order;       // ADRC model order: 1 or 2
+
+    // Independent second-order ESO gains.
+    AP_Float _eso_beta1;
+    AP_Float _eso_beta2;
+    AP_Float _eso_beta3;
 
     // Second-order TD + SENCL parameters only; first-order ADRC remains unchanged.
     AP_Float _td_r;        // fst acceleration parameter, units rad/s^3 for a rate target

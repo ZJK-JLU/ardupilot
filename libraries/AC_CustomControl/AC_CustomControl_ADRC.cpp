@@ -61,7 +61,7 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @User: Advanced
 
     // @Param: RAT_RLL_WO
-    // @DisplayName: ADRC roll axis ESO bandwidth(rad/s)
+    // @DisplayName: RAT_RLL first-order ESO bandwidth (rad/s)
     // @User: Advanced
 
     // @Param: RAT_RLL_B0
@@ -129,6 +129,15 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: RAT_RLL_ALP2
     // @DisplayName: RAT_RLL second-order fal alpha2
     // @User: Advanced
+    // @Param: RAT_RLL_B1
+    // @DisplayName: RAT_RLL independent second-order ESO beta1
+    // @User: Advanced
+    // @Param: RAT_RLL_B2
+    // @DisplayName: RAT_RLL independent second-order ESO beta2
+    // @User: Advanced
+    // @Param: RAT_RLL_B3
+    // @DisplayName: RAT_RLL independent second-order ESO beta3
+    // @User: Advanced
     AP_SUBGROUPINFO(_rate_roll_adrc, "RAT_RLL_", 8, AC_CustomControl_ADRC, AC_ADRC),
 
     // @Param: RAT_PIT_WC
@@ -136,7 +145,7 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @User: Advanced
 
     // @Param: RAT_PIT_WO
-    // @DisplayName: ADRC pitch axis ESO bandwidth(rad/s)
+    // @DisplayName: RAT_PIT first-order ESO bandwidth (rad/s)
     // @User: Advanced
 
     // @Param: RAT_PIT_B0
@@ -204,6 +213,15 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: RAT_PIT_ALP2
     // @DisplayName: RAT_PIT second-order fal alpha2
     // @User: Advanced
+    // @Param: RAT_PIT_B1
+    // @DisplayName: RAT_PIT independent second-order ESO beta1
+    // @User: Advanced
+    // @Param: RAT_PIT_B2
+    // @DisplayName: RAT_PIT independent second-order ESO beta2
+    // @User: Advanced
+    // @Param: RAT_PIT_B3
+    // @DisplayName: RAT_PIT independent second-order ESO beta3
+    // @User: Advanced
     AP_SUBGROUPINFO(_rate_pitch_adrc, "RAT_PIT_", 9, AC_CustomControl_ADRC, AC_ADRC),
 
     // @Param: RAT_YAW_WC
@@ -211,7 +229,7 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @User: Advanced
 
     // @Param: RAT_YAW_WO
-    // @DisplayName: ADRC yaw axis ESO bandwidth(rad/s)
+    // @DisplayName: RAT_YAW first-order ESO bandwidth (rad/s)
     // @User: Advanced
 
     // @Param: RAT_YAW_B0
@@ -279,6 +297,15 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: RAT_YAW_ALP2
     // @DisplayName: RAT_YAW second-order fal alpha2
     // @User: Advanced
+    // @Param: RAT_YAW_B1
+    // @DisplayName: RAT_YAW independent second-order ESO beta1
+    // @User: Advanced
+    // @Param: RAT_YAW_B2
+    // @DisplayName: RAT_YAW independent second-order ESO beta2
+    // @User: Advanced
+    // @Param: RAT_YAW_B3
+    // @DisplayName: RAT_YAW independent second-order ESO beta3
+    // @User: Advanced
     AP_SUBGROUPINFO(_rate_yaw_adrc, "RAT_YAW_", 10, AC_CustomControl_ADRC, AC_ADRC),
 
     // @Param: PIRO_COMP
@@ -309,7 +336,7 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @DisplayName: Shadow rll control bandwidth (rad/s)
     // @User: Advanced
     // @Param: SHD_RLL_WO
-    // @DisplayName: Shadow rll ESO bandwidth (rad/s)
+    // @DisplayName: SHD_RLL first-order ESO bandwidth (rad/s)
     // @User: Advanced
     // @Param: SHD_RLL_B0
     // @DisplayName: Shadow rll control input gain
@@ -369,12 +396,21 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: SHD_RLL_ALP2
     // @DisplayName: SHD_RLL second-order fal alpha2
     // @User: Advanced
+    // @Param: SHD_RLL_B1
+    // @DisplayName: SHD_RLL independent second-order ESO beta1
+    // @User: Advanced
+    // @Param: SHD_RLL_B2
+    // @DisplayName: SHD_RLL independent second-order ESO beta2
+    // @User: Advanced
+    // @Param: SHD_RLL_B3
+    // @DisplayName: SHD_RLL independent second-order ESO beta3
+    // @User: Advanced
     AP_SUBGROUPINFO(_shadow_rate_roll_adrc, "SHD_RLL_", 14, AC_CustomControl_ADRC, AC_ADRC),
     // @Param: SHD_PIT_WC
     // @DisplayName: Shadow pit control bandwidth (rad/s)
     // @User: Advanced
     // @Param: SHD_PIT_WO
-    // @DisplayName: Shadow pit ESO bandwidth (rad/s)
+    // @DisplayName: SHD_PIT first-order ESO bandwidth (rad/s)
     // @User: Advanced
     // @Param: SHD_PIT_B0
     // @DisplayName: Shadow pit control input gain
@@ -434,12 +470,21 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @Param: SHD_PIT_ALP2
     // @DisplayName: SHD_PIT second-order fal alpha2
     // @User: Advanced
+    // @Param: SHD_PIT_B1
+    // @DisplayName: SHD_PIT independent second-order ESO beta1
+    // @User: Advanced
+    // @Param: SHD_PIT_B2
+    // @DisplayName: SHD_PIT independent second-order ESO beta2
+    // @User: Advanced
+    // @Param: SHD_PIT_B3
+    // @DisplayName: SHD_PIT independent second-order ESO beta3
+    // @User: Advanced
     AP_SUBGROUPINFO(_shadow_rate_pitch_adrc, "SHD_PIT_", 15, AC_CustomControl_ADRC, AC_ADRC),
     // @Param: SHD_YAW_WC
     // @DisplayName: Shadow yaw control bandwidth (rad/s)
     // @User: Advanced
     // @Param: SHD_YAW_WO
-    // @DisplayName: Shadow yaw ESO bandwidth (rad/s)
+    // @DisplayName: SHD_YAW first-order ESO bandwidth (rad/s)
     // @User: Advanced
     // @Param: SHD_YAW_B0
     // @DisplayName: Shadow yaw control input gain
@@ -498,6 +543,15 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @User: Advanced
     // @Param: SHD_YAW_ALP2
     // @DisplayName: SHD_YAW second-order fal alpha2
+    // @User: Advanced
+    // @Param: SHD_YAW_B1
+    // @DisplayName: SHD_YAW independent second-order ESO beta1
+    // @User: Advanced
+    // @Param: SHD_YAW_B2
+    // @DisplayName: SHD_YAW independent second-order ESO beta2
+    // @User: Advanced
+    // @Param: SHD_YAW_B3
+    // @DisplayName: SHD_YAW independent second-order ESO beta3
     // @User: Advanced
     AP_SUBGROUPINFO(_shadow_rate_yaw_adrc, "SHD_YAW_", 16, AC_CustomControl_ADRC, AC_ADRC),
     AP_GROUPEND

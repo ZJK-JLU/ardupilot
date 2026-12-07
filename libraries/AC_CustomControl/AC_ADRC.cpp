@@ -15,7 +15,7 @@ const AP_Param::GroupInfo AC_ADRC::var_info[] = {
     AP_GROUPINFO("WC", 1, AC_ADRC, _wc, 10.0f),
 
     // @Param: WO
-    // @DisplayName: ADRC ESO bandwidth(rad/s)
+    // @DisplayName: First-order ADRC ESO bandwidth(rad/s)
     // @Range: 0.1 200
     // @User: Advanced
     AP_GROUPINFO("WO", 2, AC_ADRC, _wo, 15.0f),
@@ -146,6 +146,24 @@ const AP_Param::GroupInfo AC_ADRC::var_info[] = {
     // @Range: 0.01 1
     // @User: Advanced
     AP_GROUPINFO("ALP2", 20, AC_ADRC, _nlsef_a2, 0.25f),
+
+    // @Param: B1
+    // @DisplayName: Second-order ESO beta1
+    // @Description: Independent positive observer gain for ORDR=2 only.
+    // @User: Advanced
+    AP_GROUPINFO("B1", 21, AC_ADRC, _eso_beta1, 45.0f),
+
+    // @Param: B2
+    // @DisplayName: Second-order ESO beta2
+    // @Description: Independent positive observer gain for ORDR=2 only.
+    // @User: Advanced
+    AP_GROUPINFO("B2", 22, AC_ADRC, _eso_beta2, 675.0f),
+
+    // @Param: B3
+    // @DisplayName: Second-order ESO beta3
+    // @Description: Independent positive observer gain for ORDR=2 only.
+    // @User: Advanced
+    AP_GROUPINFO("B3", 23, AC_ADRC, _eso_beta3, 3375.0f),
 
     AP_GROUPEND
 };
@@ -350,9 +368,9 @@ bool AC_ADRC::update_all(float target,
     }
 
     case 2: {
-        const float beta1 = 3.0f * wo;
-        const float beta2 = 3.0f * sq(wo);
-        const float beta3 = wo * wo * wo;
+        const float beta1 = _eso_beta1.get();
+        const float beta2 = _eso_beta2.get();
+        const float beta3 = _eso_beta3.get();
         const float fe = fal(e, 0.5f, delta);
         const float fe1 = fal(e, 0.25f, delta);
         _z1 = _z1 + _dt * (_z2 - beta1 * e);
@@ -504,9 +522,9 @@ bool AC_ADRC::update_shadow(float target,
     }
 
     case 2: {
-        const float beta1 = 3.0f * wo;
-        const float beta2 = 3.0f * sq(wo);
-        const float beta3 = wo * wo * wo;
+        const float beta1 = _eso_beta1.get();
+        const float beta2 = _eso_beta2.get();
+        const float beta3 = _eso_beta3.get();
         const float fe = fal(e, 0.5f, delta);
         const float fe1 = fal(e, 0.25f, delta);
         _z1 = _z1 + _dt * (_z2 - beta1 * e);
@@ -626,6 +644,13 @@ bool AC_ADRC::validate_params(float output_limit, float output_scale) const
     const float smax = _smax.get();
     const float aw_leak = _aw_leak.get();
 
+    // Independent second-order ESO gains; WO is only required in first-order mode.
+    if ((order == 2) && (!isfinite(_eso_beta1.get()) || !is_positive(_eso_beta1.get()) ||
+                         !isfinite(_eso_beta2.get()) || !is_positive(_eso_beta2.get()) ||
+                         !isfinite(_eso_beta3.get()) || !is_positive(_eso_beta3.get()))) {
+        return false;
+    }
+
     // Parameters introduced for the user's second-order TD/SENCL, independently tuned.
     if ((order == 2) && (!isfinite(_td_r.get()) || !is_positive(_td_r.get()) ||
                          !isfinite(_td_h0.get()) || !is_positive(_td_h0.get()) ||
@@ -639,7 +664,7 @@ bool AC_ADRC::validate_params(float output_limit, float output_scale) const
     if (!is_positive(_dt) || !isfinite(_dt)) {
         return false;
     }
-    if (!isfinite(wc) || !is_positive(wc) || !isfinite(wo) || !is_positive(wo)) {
+    if ((order == 1) && (!isfinite(wc) || !is_positive(wc) || !isfinite(wo) || !is_positive(wo))) {
         return false;
     }
     if (!isfinite(b0) || !is_positive(b0) || !isfinite(delta) || !is_positive(delta)) {
@@ -684,6 +709,13 @@ bool AC_ADRC::validate_shadow_params() const
     const float dff = _dff.get();
     const float aw_leak = _aw_leak.get();
 
+    // Independent second-order ESO gains; WO is only required in first-order mode.
+    if ((order == 2) && (!isfinite(_eso_beta1.get()) || !is_positive(_eso_beta1.get()) ||
+                         !isfinite(_eso_beta2.get()) || !is_positive(_eso_beta2.get()) ||
+                         !isfinite(_eso_beta3.get()) || !is_positive(_eso_beta3.get()))) {
+        return false;
+    }
+
     // Parameters introduced for the user's second-order TD/SENCL, independently tuned.
     if ((order == 2) && (!isfinite(_td_r.get()) || !is_positive(_td_r.get()) ||
                          !isfinite(_td_h0.get()) || !is_positive(_td_h0.get()) ||
@@ -695,8 +727,8 @@ bool AC_ADRC::validate_shadow_params() const
     }
 
     if (!is_positive(_dt) || !isfinite(_dt) ||
-        !isfinite(wc) || !is_positive(wc) ||
-        !isfinite(wo) || !is_positive(wo) ||
+        ((order == 1) && (!isfinite(wc) || !is_positive(wc) ||
+                          !isfinite(wo) || !is_positive(wo))) ||
         !isfinite(b0) || !is_positive(b0) ||
         !isfinite(delta) || !is_positive(delta) ||
         ((order != 1) && (order != 2)) ||
