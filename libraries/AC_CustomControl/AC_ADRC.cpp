@@ -23,7 +23,7 @@ const AP_Param::GroupInfo AC_ADRC::var_info[] = {
     // @Param: B0
     // @DisplayName: ADRC control input gain
     // @Description: Plant input gain used by the ADRC observer. Must be positive; do not use a negative B0 to fix servo direction. The constructor sets a roll/pitch/yaw specific default before parameters are loaded.
-    // @Range: 0.0001 10000
+    // @Range: 0.0001 100000
     // @User: Advanced
     AP_GROUPINFO("B0", 3, AC_ADRC, _b0, 10.0f),
 
@@ -205,7 +205,8 @@ bool AC_ADRC::update_all(float target,
                          float custom_blend,
                          float external_leak_fraction,
                          float& output,
-                         UpdateDebug* debug)
+                         UpdateDebug* debug,
+                         const SecondOrderInput* second_order)
 {
     output = NAN;
     reset_debug(debug);
@@ -221,10 +222,20 @@ bool AC_ADRC::update_all(float target,
         return false;
     }
 
+    const bool use_delayed = second_order_enabled() && second_order != nullptr;
+    const bool model_based = use_delayed && second_order->model_based;
+    if (use_delayed && (!isfinite(second_order->known_drive) ||
+                        !isfinite(second_order->nominal_ff) ||
+                        !isfinite(second_order->disturbance_output))) {
+        return false;
+    }
     if (_flags.reset_filter) {
         _flags.reset_filter = false;
         reset_eso(measurement);
         reset_runtime_state(target, measurement);
+        if (model_based) {
+            _td_v1 = measurement;
+        }
     }
 
     const float wc = _wc.get();
@@ -234,7 +245,7 @@ bool AC_ADRC::update_all(float target,
     const int8_t order = int8_t(_order.get());
 
     const float external_leak = constrain_float(external_leak_fraction, 0.0f, 1.0f);
-    const bool external_leak_active = external_leak > 0.0f;
+    const bool external_leak_active = !model_based && external_leak > 0.0f;
     if (external_leak_active) {
         // Mirrors the Heli AC_HELI_PID leaky-I mode. Apply before computing this loop's
         // output so the slow-state contribution is reduced immediately, like the native PID I-term.
@@ -293,7 +304,7 @@ bool AC_ADRC::update_all(float target,
         // IMPORTANT: u = u0 - z3/B0, *not* (u0-z3)/B0.
         const float u0 = sencl(e1, e2, _nlsef_a1.get(), _nlsef_a2.get(),
                                delta, _nlsef_kp.get(), _nlsef_kd.get());
-        adrc_output = u0 - _z3 / b0;
+        adrc_output = u0 + (model_based ? second_order->disturbance_output : -_z3 / b0);
         break;
     }
 
@@ -301,7 +312,8 @@ bool AC_ADRC::update_all(float target,
         return false;
     }
 
-    const float ff_output = _ff.get() * target_filtered + _dff.get() * target_derivative;
+    const float ff_output = _ff.get() * target_filtered + _dff.get() * target_derivative +
+                            (model_based ? second_order->nominal_ff : 0.0f);
     const float raw_output = adrc_output + ff_output;
     if (!isfinite(raw_output)) {
         reset_eso(measurement);
@@ -343,7 +355,11 @@ bool AC_ADRC::update_all(float target,
 
     const bool output_limited = (fabsf(custom_output - raw_output) > 1.0e-6f) ||
                                 (fabsf(applied_output - custom_output) > 1.0e-6f);
-    const bool antiwindup_active = motor_limited || output_limited || slew_limited || (blend < 0.999f);
+    // A blend is not physical saturation. In model mode the observer sees the
+    // actual historical mixed command, so do not leak residuals merely for blending.
+    const bool antiwindup_active = model_based ?
+        (motor_limited || fabsf(custom_output - raw_output) > 1.0e-6f || slew_limited) :
+        (motor_limited || output_limited || slew_limited || (blend < 0.999f));
 
     // State estimation.  The applied_output used here is exactly the output that the backend returns
     // to AP_Motors, so the ESO control input no longer disagrees with final limiting/scaling/slew.
@@ -368,23 +384,11 @@ bool AC_ADRC::update_all(float target,
     }
 
     case 2: {
-        const float beta1 = _eso_beta1.get();
-        const float beta2 = _eso_beta2.get();
-        const float beta3 = _eso_beta3.get();
-        const float fe = fal(e, 0.5f, delta);
-        const float fe1 = fal(e, 0.25f, delta);
-        _z1 = _z1 + _dt * (_z2 - beta1 * e);
-        const float z2_update = _z3 - beta2 * fe + b0 * applied_output;
-        const float z3_update = -beta3 * fe1;
-        if (antiwindup_active) {
-            // Keep the known applied actuator input in the second-order ESO even while
-            // limiting/blending/slew is active, then leak the slow states. This avoids
-            // dropping the actual motor command from the observer model during handover.
-            _z2 = (_z2 + _dt * z2_update) * leak_scale;
-            _z3 = (_z3 + _dt * z3_update) * leak_scale;
-        } else {
-            _z2 = _z2 + _dt * z2_update;
-            _z3 = _z3 + _dt * z3_update;
+        const float drive = use_delayed ? second_order->known_drive : b0 * applied_output;
+        if (!update_second_order_eso(e, delta, drive, antiwindup_active, leak_scale, model_based)) {
+            reset_eso(measurement);
+            reset_filter();
+            return false;
         }
         break;
     }
@@ -410,7 +414,8 @@ bool AC_ADRC::update_shadow(float target,
                             bool motor_limited,
                             float external_leak_fraction,
                             float& candidate_output,
-                            ShadowDebug* debug)
+                            ShadowDebug* debug,
+                            const SecondOrderInput* second_order)
 {
     candidate_output = NAN;
     reset_shadow_debug(debug);
@@ -420,10 +425,20 @@ bool AC_ADRC::update_shadow(float target,
         return false;
     }
 
+    const bool use_delayed = second_order_enabled() && second_order != nullptr;
+    const bool model_based = use_delayed && second_order->model_based;
+    if (use_delayed && (!isfinite(second_order->known_drive) ||
+                        !isfinite(second_order->nominal_ff) ||
+                        !isfinite(second_order->disturbance_output))) {
+        return false;
+    }
     if (_flags.reset_filter) {
         _flags.reset_filter = false;
         reset_eso(measurement);
         reset_runtime_state(target, measurement);
+        if (model_based) {
+            _td_v1 = measurement;
+        }
     }
 
     const float wc = _wc.get();
@@ -435,7 +450,7 @@ bool AC_ADRC::update_shadow(float target,
     // Keep the same Heli leaky-I mapping as the active ADRC. This is distinct from
     // actuator/output limiting: it mirrors the native controller's requested slow-state leak.
     const float external_leak = constrain_float(external_leak_fraction, 0.0f, 1.0f);
-    const bool external_leak_active = external_leak > 0.0f;
+    const bool external_leak_active = !model_based && external_leak > 0.0f;
     if (external_leak_active) {
         leak_slow_states(external_leak);
     }
@@ -484,7 +499,7 @@ bool AC_ADRC::update_shadow(float target,
     case 2: {
         const float u0 = sencl(e1, e2, _nlsef_a1.get(), _nlsef_a2.get(),
                                delta, _nlsef_kp.get(), _nlsef_kd.get());
-        adrc_output = u0 - _z3 / b0;
+        adrc_output = u0 + (model_based ? second_order->disturbance_output : -_z3 / b0);
         break;
     }
 
@@ -492,7 +507,8 @@ bool AC_ADRC::update_shadow(float target,
         return false;
     }
 
-    const float ff_output = _ff.get() * target_filtered + _dff.get() * target_derivative;
+    const float ff_output = _ff.get() * target_filtered + _dff.get() * target_derivative +
+                            (model_based ? second_order->nominal_ff : 0.0f);
     const float raw_output = adrc_output + ff_output;
     if (!isfinite(raw_output)) {
         reset_eso(measurement);
@@ -522,20 +538,11 @@ bool AC_ADRC::update_shadow(float target,
     }
 
     case 2: {
-        const float beta1 = _eso_beta1.get();
-        const float beta2 = _eso_beta2.get();
-        const float beta3 = _eso_beta3.get();
-        const float fe = fal(e, 0.5f, delta);
-        const float fe1 = fal(e, 0.25f, delta);
-        _z1 = _z1 + _dt * (_z2 - beta1 * e);
-        const float z2_update = _z3 - beta2 * fe + b0 * observer_input;
-        const float z3_update = -beta3 * fe1;
-        if (antiwindup_active) {
-            _z2 = (_z2 + _dt * z2_update) * leak_scale;
-            _z3 = (_z3 + _dt * z3_update) * leak_scale;
-        } else {
-            _z2 = _z2 + _dt * z2_update;
-            _z3 = _z3 + _dt * z3_update;
+        const float drive = use_delayed ? second_order->known_drive : b0 * observer_input;
+        if (!update_second_order_eso(e, delta, drive, antiwindup_active, leak_scale, model_based)) {
+            reset_eso(measurement);
+            reset_filter();
+            return false;
         }
         break;
     }
@@ -597,36 +604,57 @@ void AC_ADRC::set_notch_sample_rate(float sample_rate_hz)
     }
 }
 
-void AC_ADRC::rotate_slow_states_xy(AC_ADRC& y_axis, float cos_yaw, float sin_yaw)
+void AC_ADRC::rotate_slow_states_xy(AC_ADRC& y_axis, float cos_yaw, float sin_yaw,
+                                    float b_rp, float b_pr)
 {
     if (!isfinite(cos_yaw) || !isfinite(sin_yaw)) {
         return;
     }
-
-    // z2 is the disturbance/slow state for both first-order and second-order ADRC,
-    // so it is the ADRC equivalent of the official Heli PID I-term piro rotation.
-    const float z2_x = _z2 * cos_yaw - y_axis._z2 * sin_yaw;
-    const float z2_y = _z2 * sin_yaw + y_axis._z2 * cos_yaw;
-    _z2 = z2_x;
-    y_axis._z2 = z2_y;
-
-    // z3 exists as a member for all ADRC objects, but it is active only when ORDR=2.
-    // Do not rotate a second-order state into an axis configured as first-order.
-    const bool x_second_order = int8_t(_order.get()) == 2;
-    const bool y_second_order = int8_t(y_axis._order.get()) == 2;
-    if (x_second_order && y_second_order) {
-        const float z3_x = _z3 * cos_yaw - y_axis._z3 * sin_yaw;
-        const float z3_y = _z3 * sin_yaw + y_axis._z3 * cos_yaw;
-        _z3 = z3_x;
-        y_axis._z3 = z3_y;
-    } else {
-        if (!x_second_order) {
-            _z3 = 0.0f;
-        }
-        if (!y_second_order) {
-            y_axis._z3 = 0.0f;
-        }
+    const bool x_second = second_order_enabled();
+    const bool y_second = y_axis.second_order_enabled();
+    if (!x_second && !y_second) {
+        const float x = _z2 * cos_yaw - y_axis._z2 * sin_yaw;
+        y_axis._z2 = _z2 * sin_yaw + y_axis._z2 * cos_yaw;
+        _z2 = x;
+        return;
     }
+    if (!x_second || !y_second) {
+        return;
+    }
+    // z2 is angular acceleration in second order; do not rotate it as a PID I-term.
+    // Transform residual disturbances to equivalent mixer offsets, rotate the offsets,
+    // then transform back. This also handles unequal B0 and cross-axis input gains.
+    const float br = get_b0();
+    const float bp = y_axis.get_b0();
+    const float det = br * bp - b_rp * b_pr;
+    if (!isfinite(det) || !is_positive(br) || !is_positive(bp) || fabsf(det) < 1.0e-6f) {
+        return;
+    }
+    const float xr = (bp * _z3 - b_rp * y_axis._z3) / det;
+    const float xp = (br * y_axis._z3 - b_pr * _z3) / det;
+    const float rr = xr * cos_yaw - xp * sin_yaw;
+    const float rp = xr * sin_yaw + xp * cos_yaw;
+    _z3 = br * rr + b_rp * rp;
+    y_axis._z3 = b_pr * rr + bp * rp;
+}
+
+bool AC_ADRC::update_second_order_eso(float e, float delta, float known_drive,
+                                     bool antiwindup_active, float leak_scale, bool model_based)
+{
+    const float fe = fal(e, 0.5f, delta);
+    const float fe1 = fal(e, 0.25f, delta);
+    _z1 += _dt * (_z2 - _eso_beta1.get() * e);
+    _z2 += _dt * (_z3 - _eso_beta2.get() * fe + known_drive);
+    _z3 += _dt * (-_eso_beta3.get() * fe1);
+    if (antiwindup_active) {
+        // In model mode z2 is a physical state. Only the residual disturbance
+        // can be leaked; the known actuator dynamics are never scaled away.
+        if (!model_based) {
+            _z2 *= leak_scale;
+        }
+        _z3 *= leak_scale;
+    }
+    return isfinite(_z1) && isfinite(_z2) && isfinite(_z3);
 }
 
 bool AC_ADRC::validate_params(float output_limit, float output_scale) const

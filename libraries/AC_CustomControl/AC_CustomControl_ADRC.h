@@ -103,6 +103,17 @@ protected:
     };
 
     bool build_controller_input(ControllerInput& input);
+    void run_shadow_observer();
+    // Commit only the final selected mixer commands, after the active path and
+    // shadow observer have both run. Preserve native history across handover.
+    void record_rp_command();
+    bool read_delayed_rp(float dt, float& roll, float& pitch) const;
+    bool prepare_rp_observer(const ControllerInput& input, const AC_ADRC& roll, const AC_ADRC& pitch,
+                             bool roll_enabled, bool pitch_enabled,
+                             AC_ADRC::SecondOrderInput& r, AC_ADRC::SecondOrderInput& p,
+                             bool& use_r, bool& use_p) const;
+    bool rp_model_enabled() const { return int8_t(_rp_model.get()) == 1; }
+    void rotate_rp_disturbance(AC_ADRC& roll, AC_ADRC& pitch, float c, float s) const;
     bool run_user_controller(const ControllerInput& input, ControllerOutput& output);
     Vector3f finalize_output(const ControllerInput& input, const ControllerOutput& output);
     Vector3f zero_output() const;
@@ -160,6 +171,19 @@ protected:
     AP_Int8  _piro_comp_enabled;
     AP_Float _switch_blend_time;
     AP_Int8  _shadow_enabled;
+    AP_Float _eso_delay_ms;
+    AP_Int8  _rp_model;
+    AP_Float _rp_cross_rp;
+    AP_Float _rp_cross_pr;
+    AP_Float _rp_dist_gain;
+    AP_Float _rp_dist_limit;
+
+    static constexpr uint16_t RP_HISTORY_SIZE = 256;
+    struct RPCommand { float roll; float pitch; };
+    RPCommand _rp_history[RP_HISTORY_SIZE]{};
+    uint16_t _rp_history_head = 0;
+    uint16_t _rp_history_count = 0;
+    uint64_t _rp_history_last_us = 0;
 
     // General user parameters passed through to the custom rate-controller body.
     // They are not consumed by the interface layer; use them inside run_user_controller().

@@ -43,6 +43,16 @@ public:
         bool valid;
     };
 
+    // Optional second-order observer input computed from the previously committed
+    // roll/pitch actuator command history. The model branch estimates residual
+    // disturbance only, not the known rotor dynamics. No effect in ORDR=1.
+    struct SecondOrderInput {
+        float known_drive = 0.0f;       // nominal d(z2)/dt, including delayed B*u
+        float nominal_ff = 0.0f;        // normalized equilibrium feedforward
+        float disturbance_output = 0.0f; // bounded, signed compensation command
+        bool model_based = false;
+    };
+
     // Run one ADRC rate-loop update.
     // target and measurement are angular rates in rad/s.
     // output_limit is the final absolute mixer-output limit for this axis.
@@ -58,7 +68,8 @@ public:
                     float custom_blend,
                     float external_leak_fraction,
                     float& output,
-                    UpdateDebug* debug = nullptr);
+                    UpdateDebug* debug = nullptr,
+                    const SecondOrderInput* second_order = nullptr);
 
     // Shadow update: calculate a candidate ADRC command while updating the ESO with
     // the command that was actually sent to AP_Motors by the currently selected controller.
@@ -70,7 +81,8 @@ public:
                        bool motor_limited,
                        float external_leak_fraction,
                        float& candidate_output,
-                       ShadowDebug* debug = nullptr);
+                       ShadowDebug* debug = nullptr,
+                       const SecondOrderInput* second_order = nullptr);
 
     // Backward-compatible wrapper for older custom code. Prefer the bool-returning overload above.
     float update_all(float target, float measurement, bool motor_limited);
@@ -99,11 +111,16 @@ public:
         _nlsef_kd.set(20.0f / b0_default);
     }
 
+    bool second_order_enabled() const { return int8_t(_order.get()) == 2; }
+    float get_b0() const { return _b0.get(); }
+    float get_td_v1() const { return _td_v1; }
     // Rotate roll/pitch slow ESO states for helicopter piro compensation.  Call on the
-    // roll-axis object and pass the pitch-axis object.  This intentionally rotates z2
-    // for first- and second-order ADRC, and rotates z3 only when both axes are ORDR=2.
-    // z1 is not rotated because it is the measured angular-rate state.
-    void rotate_slow_states_xy(AC_ADRC& y_axis, float cos_yaw, float sin_yaw);
+    // roll-axis object and pass the pitch-axis object. First order rotates the legacy
+    // z2 pair. Second order rotates only equivalent disturbance commands (z3),
+    // never the physical angular-acceleration estimates z2. Mixed orders do not rotate.
+    // Optional cross terms are the off-diagonal elements of the input matrix B.
+    void rotate_slow_states_xy(AC_ADRC& y_axis, float cos_yaw, float sin_yaw,
+                               float b_rp = 0.0f, float b_pr = 0.0f);
 
     // Accessors for logging and diagnosis.
     float get_z1() const { return _z1; }
@@ -139,6 +156,8 @@ protected:
     float apply_notch(float input);
     void reset_runtime_state(float target, float measurement);
     void leak_slow_states(float leak_fraction);
+    bool update_second_order_eso(float e, float delta, float known_drive,
+                                 bool antiwindup_active, float leak_scale, bool model_based);
     void reset_debug(UpdateDebug* debug) const;
     void fill_debug(UpdateDebug* debug,
                     float target_filtered,

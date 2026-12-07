@@ -310,7 +310,7 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
 
     // @Param: PIRO_COMP
     // @DisplayName: Custom ADRC piro compensation
-    // @Description: Enables helicopter piro compensation for ADRC roll/pitch slow ESO states. z2 is rotated for first- and second-order ADRC; z3 is rotated only if both roll and pitch axes are configured as second-order.
+    // @Description: First-order pair rotates legacy z2 states. Second-order pair rotates only equivalent residual disturbance offsets, not angular acceleration z2. Mixed orders are not rotated. Optional, not required for the SITL rotor model.
     // @Values: 0:Disabled,1:Enabled
     // @User: Advanced
     AP_GROUPINFO("PIRO_COMP", 11, AC_CustomControl_ADRC, _piro_comp_enabled, 0),
@@ -554,6 +554,49 @@ const AP_Param::GroupInfo AC_CustomControl_ADRC::var_info[] = {
     // @DisplayName: SHD_YAW independent second-order ESO beta3
     // @User: Advanced
     AP_SUBGROUPINFO(_shadow_rate_yaw_adrc, "SHD_YAW_", 16, AC_CustomControl_ADRC, AC_ADRC),
+    // @Param: ESO_DLY
+    // @DisplayName: Second-order roll/pitch observer command delay
+    // @Description: Delay in milliseconds for previously selected normalized roll/pitch commands. Zero preserves the legacy current-command observer when RP_MODEL is disabled. Model mode requires a positive delay and sufficient history.
+    // @Range: 0 100
+    // @Units: ms
+    // @User: Advanced
+    AP_GROUPINFO("ESO_DLY", 17, AC_CustomControl_ADRC, _eso_delay_ms, 0.0f),
+
+    // @Param: RP_MODEL
+    // @DisplayName: Optional coupled conventional HELI SITL model
+    // @Description: 0 legacy second-order ADRC; 1 uses the conventional ArduCopter 4.6.3 rotor model for the roll/pitch second-order pair. Not a generic real-aircraft model. Requires both active roll and pitch axes in ORDR=2.
+    // @Values: 0:Legacy,1:Conventional HELI SITL
+    // @User: Advanced
+    AP_GROUPINFO("RP_MODEL", 18, AC_CustomControl_ADRC, _rp_model, 0),
+
+    // @Param: RP_XRP
+    // @DisplayName: Pitch input to roll model coefficient ratio
+    // @Description: B_rp/B_rr. Only used with RP_MODEL=1.
+    // @Range: -1 1
+    // @User: Advanced
+    AP_GROUPINFO("RP_XRP", 19, AC_CustomControl_ADRC, _rp_cross_rp, -0.34687f),
+
+    // @Param: RP_XPR
+    // @DisplayName: Roll input to pitch model coefficient ratio
+    // @Description: B_pr/B_pp. Only used with RP_MODEL=1.
+    // @Range: -1 1
+    // @User: Advanced
+    AP_GROUPINFO("RP_XPR", 20, AC_CustomControl_ADRC, _rp_cross_pr, 0.26994f),
+
+    // @Param: RP_DCG
+    // @DisplayName: Model residual disturbance compensation gain
+    // @Description: Multiplier on -inverse(B)*z3. Independent ESO gains remain unchanged.
+    // @Range: 0 1
+    // @User: Advanced
+    AP_GROUPINFO("RP_DCG", 21, AC_CustomControl_ADRC, _rp_dist_gain, 0.3f),
+
+    // @Param: RP_DCL
+    // @DisplayName: Model residual disturbance command limit
+    // @Description: Maximum absolute normalized residual correction per axis. Zero disables residual compensation.
+    // @Range: 0 1
+    // @User: Advanced
+    AP_GROUPINFO("RP_DCL", 22, AC_CustomControl_ADRC, _rp_dist_limit, 0.1f),
+
     AP_GROUPEND
 };
 
@@ -624,6 +667,10 @@ Vector3f AC_CustomControl_ADRC::update(void)
 
     ControllerOutput output;
     if (!run_user_controller(input, output)) {
+        // Restart the blend if the delayed/model observer could not run.
+        if (_eso_delay_ms.get() > 0.0f || rp_model_enabled()) {
+            _custom_blend = 0.0f;
+        }
         reset_controller_state();
         return no_override_output();
     }
@@ -637,6 +684,14 @@ Vector3f AC_CustomControl_ADRC::update(void)
 // its output. The shadow controller always evaluates all three axes, regardless of
 // CC_AXIS_MASK, and its candidate output is used only for diagnostics.
 void AC_CustomControl_ADRC::update_shadow(void)
+{
+    // The frontend calls this even with SHADOW=0 or native PID selected.
+    // Read the old history in both paths; append the current actual command once.
+    run_shadow_observer();
+    record_rp_command();
+}
+
+void AC_CustomControl_ADRC::run_shadow_observer()
 {
     if (!shadow_enabled()) {
         if (_shadow_was_enabled) {
@@ -703,6 +758,13 @@ void AC_CustomControl_ADRC::update_shadow(void)
     }
 
     Vector3f candidate_output(NAN, NAN, NAN);
+    AC_ADRC::SecondOrderInput r_model, p_model;
+    bool use_r = false, use_p = false;
+    if (!prepare_rp_observer(input, _shadow_rate_roll_adrc, _shadow_rate_pitch_adrc,
+                             true, true, r_model, p_model, use_r, use_p)) {
+        reset_shadow_controller_state();
+        return;
+    }
 
     if (isfinite(actual_input.x)) {
         if (!_shadow_rate_roll_adrc.update_shadow(input.rate_target_body_radps.x,
@@ -711,7 +773,7 @@ void AC_CustomControl_ADRC::update_shadow(void)
                                                   input.motor_roll_limited,
                                                   input.leaky_i_leak_rate,
                                                   candidate_output.x,
-                                                  &_shadow_roll_debug)) {
+                                                  &_shadow_roll_debug, use_r ? &r_model : nullptr)) {
             _shadow_rate_roll_adrc.reset_eso(input.gyro_latest_radps.x);
             _shadow_rate_roll_adrc.reset_filter();
         }
@@ -728,7 +790,7 @@ void AC_CustomControl_ADRC::update_shadow(void)
                                                    input.motor_pitch_limited,
                                                    input.leaky_i_leak_rate,
                                                    candidate_output.y,
-                                                   &_shadow_pitch_debug)) {
+                                                   &_shadow_pitch_debug, use_p ? &p_model : nullptr)) {
             _shadow_rate_pitch_adrc.reset_eso(input.gyro_latest_radps.y);
             _shadow_rate_pitch_adrc.reset_filter();
         }
@@ -758,10 +820,159 @@ void AC_CustomControl_ADRC::update_shadow(void)
     // Mirror the configured heli piro compensation on the shadow ESO states only.
     // It does not alter the native PID or the active ADRC instance.
     if (piro_comp_enabled() && _shadow_roll_debug.valid && _shadow_pitch_debug.valid) {
-        _shadow_rate_roll_adrc.rotate_slow_states_xy(_shadow_rate_pitch_adrc, input.piro_cos, input.piro_sin);
+        rotate_rp_disturbance(_shadow_rate_roll_adrc, _shadow_rate_pitch_adrc, input.piro_cos, input.piro_sin);
     }
 
     log_shadow_adrc(input, actual_input, candidate_output, custom_input_mask);
+}
+
+void AC_CustomControl_ADRC::record_rp_command()
+{
+    if (_att_control == nullptr || (_eso_delay_ms.get() <= 0.0f && !rp_model_enabled())) {
+        _rp_history_count = 0;
+        _rp_history_last_us = 0;
+        return;
+    }
+    const uint64_t now = AP_HAL::micros64();
+    const float dt = is_positive(_dt) ? _dt : _att_control->get_dt();
+    if (_rp_history_count > 0 && (now <= _rp_history_last_us ||
+        float(now - _rp_history_last_us) > 2.5f * dt * 1.0e6f)) {
+        _rp_history_count = 0;
+    }
+    _rp_history_last_us = now;
+    const Vector3f native = _att_control->custom_rate_controller_native_output();
+    const Vector3f selected = _frontend.get_current_applied_motor_out();
+    const float r = isfinite(selected.x) ? selected.x : native.x;
+    const float p = isfinite(selected.y) ? selected.y : native.y;
+    if (!isfinite(r) || !isfinite(p)) {
+        _rp_history_count = 0;
+        return;
+    }
+    _rp_history[_rp_history_head] = {r, p};
+    _rp_history_head = (_rp_history_head + 1U) % RP_HISTORY_SIZE;
+    if (_rp_history_count < RP_HISTORY_SIZE) {
+        _rp_history_count++;
+    }
+}
+
+bool AC_CustomControl_ADRC::read_delayed_rp(float dt, float& roll, float& pitch) const
+{
+    const float delay_ms = _eso_delay_ms.get();
+    if (!isfinite(delay_ms) || delay_ms <= 0.0f || delay_ms > 100.0f ||
+        !isfinite(dt) || dt <= 0.0f) {
+        return false;
+    }
+    // At the start of loop k, head-1 is u(k-1). Interpolate fractional
+    // delays between committed samples; a positive sub-sample delay is
+    // rounded up to one sample (the current output is not yet known).
+    const uint64_t now = AP_HAL::micros64();
+    if (_rp_history_count == 0 || now < _rp_history_last_us ||
+        float(now - _rp_history_last_us) > 2.5f * dt * 1.0e6f) {
+        return false;
+    }
+    const float lag = MAX(1.0f, delay_ms * 0.001f / dt);
+    if (!isfinite(lag) || lag > float(RP_HISTORY_SIZE)) {
+        return false;
+    }
+    const uint16_t low = uint16_t(floorf(lag));
+    const float frac = lag - float(low);
+    const uint16_t high = low + (frac > 1.0e-4f ? 1U : 0U);
+    if (high > _rp_history_count || high > RP_HISTORY_SIZE) {
+        return false;
+    }
+    const RPCommand& a = _rp_history[(_rp_history_head + RP_HISTORY_SIZE - low) % RP_HISTORY_SIZE];
+    const RPCommand& b = _rp_history[(_rp_history_head + RP_HISTORY_SIZE - high) % RP_HISTORY_SIZE];
+    roll = a.roll + frac * (b.roll - a.roll);
+    pitch = a.pitch + frac * (b.pitch - a.pitch);
+    return isfinite(roll) && isfinite(pitch);
+}
+
+bool AC_CustomControl_ADRC::prepare_rp_observer(const ControllerInput& input,
+        const AC_ADRC& roll, const AC_ADRC& pitch, bool roll_enabled, bool pitch_enabled,
+        AC_ADRC::SecondOrderInput& r, AC_ADRC::SecondOrderInput& p,
+        bool& use_r, bool& use_p) const
+{
+    use_r = roll_enabled && roll.second_order_enabled();
+    use_p = pitch_enabled && pitch.second_order_enabled();
+    const float delay_ms = _eso_delay_ms.get();
+    const int8_t mode = int8_t(_rp_model.get());
+    if (!use_r && !use_p) {
+        return true;
+    }
+    if (!isfinite(delay_ms) || delay_ms < 0.0f || delay_ms > 100.0f || (mode != 0 && mode != 1)) {
+        return false;
+    }
+    // Model mode is defined only for a second-order pair. Refuse partial active use;
+    // model-disabled delay-only operation may be used for either axis separately.
+    // The hard-coded rotor model is for SITL only. Never activate it on hardware.
+#if CONFIG_HAL_BOARD != HAL_BOARD_SITL
+    if (mode == 1) {
+        return false;
+    }
+#endif
+    if (mode == 1 && (!use_r || !use_p || delay_ms <= 0.0f)) {
+        return false;
+    }
+    if (delay_ms <= 0.0f) {
+        use_r = use_p = false;
+        return true;
+    }
+    float ur, up;
+    if (!read_delayed_rp(input.dt_s, ur, up)) {
+        return false;
+    }
+    const float br = roll.get_b0(), bp = pitch.get_b0();
+    r.known_drive = br * ur;
+    p.known_drive = bp * up;
+    if (mode == 0) {
+        return true;
+    }
+    // Conventional HELI (Copter-4.6.3) nominal model, body rates in rad/s.
+    // From SIM_Helicopter.cpp update_rotor_dynamics() and conventional Lb1s/Ma1s.
+    // H3-120 unsaturated cyclic mapping is approximately identity/7.2.
+    // The ESO estimates the unmodelled remainder, rather than cancelling the
+    // whole natural rotor stiffness and damping as if they were disturbances.
+    constexpr float ar = 3588.6f, ap = 617.5f;
+    constexpr float damping = 14.65588f, crp = 110.40926f, cpr = -3.379819f;
+    const float xr = _rp_cross_rp.get(), xp = _rp_cross_pr.get();
+    const float gain = _rp_dist_gain.get(), limit = _rp_dist_limit.get();
+    if (!isfinite(br) || !isfinite(bp) || !is_positive(br) || !is_positive(bp) ||
+        !isfinite(xr) || !isfinite(xp) || fabsf(xr) > 1.0f || fabsf(xp) > 1.0f ||
+        !isfinite(gain) || gain < 0.0f || gain > 1.0f ||
+        !isfinite(limit) || limit < 0.0f || limit > 1.0f) {
+        return false;
+    }
+    const float b_rp = br * xr, b_pr = bp * xp;
+    const float det = br * bp - b_rp * b_pr;
+    if (!isfinite(det) || det < 0.1f * br * bp || det <= 0.0f) {
+        return false;
+    }
+    r.model_based = p.model_based = true;
+    // Snapshot both axes before either is updated: no axis-order dependence.
+    r.known_drive += -ar * roll.get_z1() - damping * roll.get_z2() +
+                     crp * pitch.get_z2() + b_rp * up;
+    p.known_drive += -ap * pitch.get_z1() - damping * pitch.get_z2() +
+                     cpr * roll.get_z2() + b_pr * ur;
+    // Equilibrium feedforward F=-B^-1*A0, with the previous TD state (one sample old).
+    // No cancellation of the natural plant poles. Additional FF/DFF remain optional.
+    const float tr = ar * roll.get_td_v1(), tp = ap * pitch.get_td_v1();
+    r.nominal_ff = (bp * tr - b_rp * tp) / det;
+    p.nominal_ff = (br * tp - b_pr * tr) / det;
+    // Coupled residual cancellation, attenuated and bounded in normalized command units.
+    const float dr = roll.get_z3(), dp = pitch.get_z3();
+    r.disturbance_output = constrain_float(-gain * (bp * dr - b_rp * dp) / det, -limit, limit);
+    p.disturbance_output = constrain_float(-gain * (br * dp - b_pr * dr) / det, -limit, limit);
+    return isfinite(r.known_drive) && isfinite(p.known_drive) &&
+           isfinite(r.nominal_ff) && isfinite(p.nominal_ff) &&
+           isfinite(r.disturbance_output) && isfinite(p.disturbance_output);
+}
+
+void AC_CustomControl_ADRC::rotate_rp_disturbance(AC_ADRC& roll, AC_ADRC& pitch, float c, float s) const
+{
+    const bool coupled = rp_model_enabled() && roll.second_order_enabled() && pitch.second_order_enabled();
+    roll.rotate_slow_states_xy(pitch, c, s,
+                               coupled ? roll.get_b0() * _rp_cross_rp.get() : 0.0f,
+                               coupled ? pitch.get_b0() * _rp_cross_pr.get() : 0.0f);
 }
 
 bool AC_CustomControl_ADRC::build_controller_input(ControllerInput& input)
@@ -887,6 +1098,14 @@ bool AC_CustomControl_ADRC::run_user_controller(const ControllerInput& input, Co
     _rate_yaw_adrc.set_dt(input.dt_s);
 
     bool valid = true;
+    AC_ADRC::SecondOrderInput r_model, p_model;
+    bool use_r = false, use_p = false;
+    if (!prepare_rp_observer(input, _rate_roll_adrc, _rate_pitch_adrc,
+                             input.axis_roll_enabled, input.axis_pitch_enabled,
+                             r_model, p_model, use_r, use_p)) {
+        // Invalid or unfilled history: return native output, never inject a false command.
+        return false;
+    }
 
     if (input.axis_roll_enabled) {
         valid &= _rate_roll_adrc.update_all(input.rate_target_body_radps.x,
@@ -898,7 +1117,7 @@ bool AC_CustomControl_ADRC::run_user_controller(const ControllerInput& input, Co
                                             input.custom_blend,
                                             input.leaky_i_leak_rate,
                                             output.normalized_rpy.x,
-                                            &_roll_debug);
+                                            &_roll_debug, use_r ? &r_model : nullptr);
     }
 
     if (input.axis_pitch_enabled) {
@@ -911,7 +1130,7 @@ bool AC_CustomControl_ADRC::run_user_controller(const ControllerInput& input, Co
                                              input.custom_blend,
                                              input.leaky_i_leak_rate,
                                              output.normalized_rpy.y,
-                                             &_pitch_debug);
+                                             &_pitch_debug, use_p ? &p_model : nullptr);
     }
 
     if (input.axis_yaw_enabled) {
@@ -931,11 +1150,22 @@ bool AC_CustomControl_ADRC::run_user_controller(const ControllerInput& input, Co
         return false;
     }
 
+    if ((use_r || use_p) && option_enabled(OPTION_LOG_ADRC)) {
+        float ur = NAN, up = NAN;
+        if (read_delayed_rp(input.dt_s, ur, up)) {
+            AP::logger().Write("CCDM", "TimeUS,UR,UP,DR,DP,FFR,FFP,CR,CP", "Qffffffff",
+                               AP_HAL::micros64(), ur, up,
+                               use_r ? r_model.known_drive : NAN, use_p ? p_model.known_drive : NAN,
+                               use_r ? r_model.nominal_ff : NAN, use_p ? p_model.nominal_ff : NAN,
+                               use_r ? r_model.disturbance_output : NAN, use_p ? p_model.disturbance_output : NAN);
+        }
+    }
+
     // Match the official Heli timing: native Heli computes roll/pitch output first,
     // then rotates the slow I-state for the next loop.  ADRC now does the same by
-    // rotating z2/z3 after update_all(), so the current output is not changed by piro comp.
+    // rotating only equivalent slow disturbance states after update_all().
     if (piro_comp_enabled() && input.axis_roll_enabled && input.axis_pitch_enabled) {
-        _rate_roll_adrc.rotate_slow_states_xy(_rate_pitch_adrc, input.piro_cos, input.piro_sin);
+        rotate_rp_disturbance(_rate_roll_adrc, _rate_pitch_adrc, input.piro_cos, input.piro_sin);
     }
 
     _last_raw_out.x = input.axis_roll_enabled ? _roll_debug.raw_output : NAN;
